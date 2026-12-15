@@ -25,6 +25,7 @@ import {
   playEscapeSound,
   playFailSound,
   playHitSound,
+  playProtectedSound,
   playRoundClearSound,
   playShootSound,
   precargarAudio,
@@ -310,10 +311,18 @@ export default function App() {
         playHitSound(isMuted);
         vibrar(50);
       }
-      if (prev.dog?.state === 'walking' && actual.dog?.state === 'laughing') {
+      const perroAlcanzado = prev.dog?.state === 'walking' && actual.dog?.state === 'laughing';
+      if (perroAlcanzado) {
         // El impacto al perro risueño ya lo resolvió la bala en el motor.
         playDogLaughSound(isMuted);
         vibrar([70, 40, 70]);
+      }
+      // Impacto a una protegida: efecto negativo nuevo que no es el del perro.
+      const ultimoIdEfectoPrev = prev.effects.reduce((max, e) => Math.max(max, e.id), -1);
+      const impactoProtegida = actual.effects.some((e) => e.id > ultimoIdEfectoPrev && e.score < 0);
+      if (impactoProtegida && !perroAlcanzado) {
+        playProtectedSound(isMuted);
+        vibrar(70);
       }
       if (actual.escapedInRound > prev.escapedInRound) {
         playEscapeSound(isMuted);

@@ -61,43 +61,94 @@ export function precargarAudio(): void {
   getContext();
 }
 
-/** Disparo: ruido corto con filtro que baja (como el estampido de un juguete). */
+/**
+ * Ráfaga de ruido con filtro barrido y envolvente `volumen * (1-t)^exponente`,
+ * a través de un compresor para que el estampido no sature. Base del tiro
+ * (estruendo) y del golpe de impacto.
+ */
+function ruido(
+  audio: AudioContext,
+  duracion: number,
+  frecDesde: number,
+  frecHasta: number,
+  tipo: BiquadFilterType,
+  volumen: number,
+  retardo = 0,
+  exponente = 1,
+): void {
+  const t0 = audio.currentTime + retardo;
+  const buffer = audio.createBuffer(
+    1,
+    Math.max(1, Math.floor(audio.sampleRate * duracion)),
+    audio.sampleRate,
+  );
+  const datos = buffer.getChannelData(0);
+  for (let i = 0; i < datos.length; i++) {
+    datos[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / datos.length, exponente);
+  }
+  const fuente = audio.createBufferSource();
+  fuente.buffer = buffer;
+  const filtro = audio.createBiquadFilter();
+  filtro.type = tipo;
+  filtro.frequency.setValueAtTime(frecDesde, t0);
+  filtro.frequency.exponentialRampToValueAtTime(Math.max(20, frecHasta), t0 + duracion);
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(volumen * masterVolume, t0);
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + duracion);
+  const compresor = audio.createDynamicsCompressor();
+  compresor.threshold.value = -18;
+  compresor.ratio.value = 12;
+  compresor.attack.value = 0.003;
+  compresor.release.value = 0.25;
+  fuente.connect(filtro).connect(gain).connect(compresor).connect(audio.destination);
+  fuente.start(t0);
+}
+
+/**
+ * Disparo: estruendo general — crack agudo inicial, estampido de ruido grave
+ * con barrido descendente y cuerpo subgrave. Fuerte y reconocible.
+ */
 export function playShootSound(muted: boolean): void {
   if (muted) return;
   const audio = getContext();
   if (!audio) return;
   try {
-    const duracion = 0.18;
-    const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * duracion), audio.sampleRate);
-    const datos = buffer.getChannelData(0);
-    for (let i = 0; i < datos.length; i++) {
-      datos[i] = (Math.random() * 2 - 1) * (1 - i / datos.length);
-    }
-    const fuente = audio.createBufferSource();
-    fuente.buffer = buffer;
-    const filtro = audio.createBiquadFilter();
-    filtro.type = 'lowpass';
-    const t0 = audio.currentTime;
-    filtro.frequency.setValueAtTime(2200, t0);
-    filtro.frequency.exponentialRampToValueAtTime(300, t0 + duracion);
-    const gain = audio.createGain();
-    gain.gain.setValueAtTime(0.28 * masterVolume, t0);
-    gain.gain.exponentialRampToValueAtTime(0.001, t0 + duracion);
-    fuente.connect(filtro).connect(gain).connect(audio.destination);
-    fuente.start(t0);
+    ruido(audio, 0.07, 6000, 2500, 'highpass', 0.45, 0, 1);
+    ruido(audio, 0.34, 4200, 160, 'lowpass', 0.8, 0, 2.2);
+    tono(audio, 160, 38, 0.28, 'sine', 0.5);
+    tono(audio, 92, 40, 0.34, 'triangle', 0.32, 0.01);
   } catch {
     // Sin audio disponible: el juego sigue en silencio.
   }
 }
 
-/** Acierto: dos notas ascendentes breves. */
+/**
+ * Impacto en ave abatible: golpe seco («thwack») + graznido descendente y
+ * dos notas ascendentes de acierto. Distinto del estampido del tiro.
+ */
 export function playHitSound(muted: boolean): void {
   if (muted) return;
   const audio = getContext();
   if (!audio) return;
   try {
-    tono(audio, 880, 880, 0.09, 'square', 0.08, 0.06);
-    tono(audio, 1320, 1320, 0.14, 'square', 0.08, 0.15);
+    ruido(audio, 0.14, 950, 170, 'lowpass', 0.55, 0, 1.6);
+    tono(audio, 520, 140, 0.13, 'square', 0.16);
+    tono(audio, 880, 880, 0.09, 'square', 0.1, 0.07);
+    tono(audio, 1320, 1320, 0.16, 'square', 0.1, 0.16);
+  } catch {
+    // Sin audio disponible.
+  }
+}
+
+/** Impacto en ave protegida: golpe sordo + zumbido descendente de error. */
+export function playProtectedSound(muted: boolean): void {
+  if (muted) return;
+  const audio = getContext();
+  if (!audio) return;
+  try {
+    ruido(audio, 0.12, 520, 150, 'lowpass', 0.3, 0, 1.4);
+    tono(audio, 220, 110, 0.18, 'sawtooth', 0.15);
+    tono(audio, 165, 82, 0.24, 'sawtooth', 0.15, 0.13);
   } catch {
     // Sin audio disponible.
   }

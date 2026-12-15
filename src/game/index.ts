@@ -81,6 +81,7 @@ export {
   playEscapeSound,
   playFailSound,
   playHitSound,
+  playProtectedSound,
   playRoundClearSound,
   playShootSound,
   playDogLaughSound,
