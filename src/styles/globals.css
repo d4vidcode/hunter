@@ -1,0 +1,80 @@
+@import 'tailwindcss';
+
+/* Paleta "Duck Hunt NES auténtico" (R1): colores planos exactos del brief,
+   sin gradientes ni tonos fuera de la lista. Tokens Tailwind v4:
+   bg-nes-sky, bg-nes-grass, bg-nes-dirt, text-nes-ui, font-pixel, etc. */
+@theme {
+  --font-pixel: 'Press Start 2P', 'Courier New', monospace;
+
+  --color-nes-sky: #5888c8;
+  --color-nes-grass: #88c800;
+  --color-nes-grass-dark: #005800;
+  --color-nes-dirt: #708000;
+  --color-nes-dirt-dark: #3a4a00;
+  --color-nes-trunk: #a82800;
+  --color-nes-dog: #a85000;
+  --color-nes-black: #000000;
+  --color-nes-white: #ffffff;
+  --color-nes-red: #d82800;
+  --color-nes-yellow: #f8b800;
+  --color-nes-duck-blue: #0058f8;
+  --color-nes-duck-green: #00a800;
+  --color-nes-ui: #c8d800;
+}
+
+/* Fuente pixel sin suavizado (contornos duros 8-bit). */
+.font-pixel {
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+/* Escalado nítido sin blur para canvas/sprites pixel art. */
+.crisp {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background-color: #5888c8;
+  color: #fff;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+
+/* Banner central de transición de ronda (Fase 7): entra, se mantiene y se apaga. */
+@keyframes round-banner {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.06);
+  }
+  25% {
+    transform: translateY(0) scale(1);
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+}
+
+.round-banner-animation {
+  animation: round-banner 1.8s ease-out both;
+}

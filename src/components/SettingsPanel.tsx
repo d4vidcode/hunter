@@ -1,0 +1,179 @@
+import { useEffect } from 'react';
+import type { AppSettings } from '../settings';
+
+interface SettingsPanelProps {
+  settings: AppSettings;
+  onChange: (partial: Partial<AppSettings>) => void;
+  onClose: () => void;
+  /** Recalibra el gesto (solo con la cámara activa; se omite en la pantalla de inicio). */
+  onRecalibrate?: () => void;
+}
+
+const FOCO =
+  'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200/90 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900';
+
+/**
+ * Panel de ajustes (Fase 6C, tecla S): sensibilidad de recoil, facilidad de
+ * acierto (radio de colisión), volumen/mute y modo zurdo. Todo se persiste
+ * en localStorage al cambiar.
+ */
+export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: SettingsPanelProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ajustes del juego"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+    >
+      <div className="w-full max-w-md rounded-3xl bg-neutral-900 px-6 py-6 text-white shadow-2xl">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl font-black tracking-wide">⚙ AJUSTES</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            autoFocus
+            aria-label="Cerrar ajustes"
+            className={`cursor-pointer rounded-full bg-white/10 px-3 py-1.5 text-sm font-bold transition hover:bg-white/20 ${FOCO}`}
+          >
+            ✕ Cerrar
+          </button>
+        </div>
+
+        <div className="mt-6 space-y-5">
+          <div>
+            <label
+              htmlFor="ajuste-sensibilidad"
+              className="flex items-baseline justify-between font-bold"
+            >
+              <span>Sensibilidad de recoil</span>
+              <span className="tabular-nums text-amber-300">
+                ×{settings.recoilSensitivity.toFixed(2)}
+              </span>
+            </label>
+            <input
+              id="ajuste-sensibilidad"
+              type="range"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={settings.recoilSensitivity}
+              onChange={(e) => onChange({ recoilSensitivity: Number(e.target.value) })}
+              className="mt-1 w-full cursor-pointer accent-amber-400"
+            />
+            <p className="text-xs text-white/60">
+              Mayor = disparas con un gesto más suave; menor = exige un gesto más claro.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="ajuste-facilidad"
+              className="flex items-baseline justify-between font-bold"
+            >
+              <span>Facilidad de acierto</span>
+              <span className="tabular-nums text-amber-300">
+                ×{settings.hitRadiusScale.toFixed(2)}
+              </span>
+            </label>
+            <input
+              id="ajuste-facilidad"
+              type="range"
+              min={0.7}
+              max={1.8}
+              step={0.05}
+              value={settings.hitRadiusScale}
+              onChange={(e) => onChange({ hitRadiusScale: Number(e.target.value) })}
+              className="mt-1 w-full cursor-pointer accent-amber-400"
+            />
+            <p className="text-xs text-white/60">
+              Radio de impacto del pato: mayor = basta apuntar más cerca para acertar.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="ajuste-volumen"
+              className="flex items-baseline justify-between font-bold"
+            >
+              <span>Volumen</span>
+              <span className="tabular-nums text-amber-300">
+                {Math.round(settings.volume * 100)}%
+              </span>
+            </label>
+            <input
+              id="ajuste-volumen"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.volume}
+              onChange={(e) => onChange({ volume: Number(e.target.value) })}
+              className="mt-1 w-full cursor-pointer accent-amber-400"
+              disabled={settings.muted}
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between font-bold">
+            <span>Silenciar (M)</span>
+            <input
+              type="checkbox"
+              checked={settings.muted}
+              onChange={(e) => onChange({ muted: e.target.checked })}
+              className="h-5 w-5 cursor-pointer accent-amber-400"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between font-bold">
+            <span>Modo zurdo</span>
+            <input
+              type="checkbox"
+              checked={settings.leftHanded}
+              onChange={(e) => onChange({ leftHanded: e.target.checked })}
+              className="h-5 w-5 cursor-pointer accent-amber-400"
+            />
+          </label>
+          <p className="-mt-3 text-xs text-white/60">
+            Invierte el espejado del apuntado para jugar con la mano izquierda.
+          </p>
+        </div>
+
+        <p className="mt-6 rounded-2xl bg-black/40 px-4 py-3 text-sm text-white/85">
+          {settings.calibratedAt === null
+            ? 'Sin calibrar todavía: pulsa Jugar y mantén la pistola 2 s para un ajuste a tu medida.'
+            : settings.thumbReliable
+              ? '✔ Calibración guardada: tu pulgar se detecta bien (dispara bajándolo, con micro-empujón o ambos).'
+              : '⚠ Tu pulgar no se detectó bien por extensión: dispara bajándolo junto al índice (gatillo por proximidad).'}
+        </p>
+
+        <div className="mt-5 flex flex-wrap gap-3">
+          {onRecalibrate && (
+            <button
+              type="button"
+              onClick={onRecalibrate}
+              className={`cursor-pointer rounded-full bg-amber-400 px-5 py-2.5 font-black text-amber-950 shadow-lg transition hover:bg-amber-300 ${FOCO}`}
+            >
+              🎯 Recalibrar gesto
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className={`cursor-pointer rounded-full bg-white/10 px-5 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:bg-white/20 ${FOCO}`}
+          >
+            Hecho
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,264 @@
+import { mergeRecoilConfig, RECOIL_CONFIG, type RecoilConfig } from './vision/pistolDetector.ts';
+
+/**
+ * Ajustes del juego persistentes (Fase 6C): sensibilidad de recoil,
+ * facilidad de acierto (radio de colisión), volumen/mute, modo zurdo
+ * (invertir espejado) y resultado de la calibración inicial.
+ * Se guardan en localStorage para que el usuario no tenga que reafinar
+ * cada vez que vuelve.
+ */
+export interface AppSettings {
+  /** Multiplicador de sensibilidad del recoil [0.5, 2]: mayor = dispara con gestos más suaves. */
+  recoilSensitivity: number;
+  /** Multiplicador del radio de colisión del pato [0.7, 1.8]: facilidad de acierto. */
+  hitRadiusScale: number;
+  /** Volumen maestro [0, 1]. */
+  volume: number;
+  muted: boolean;
+  /** Modo zurdo: no espeja el eje X al proyectar la mira. */
+  leftHanded: boolean;
+  /**
+   * false si en la calibración el pulgar no se detectó con fiabilidad:
+   * sin señal A, quedan el gatillo (A2) reforzado y el micro-empujón (B) estricto.
+   */
+  thumbReliable: boolean;
+  /** Instante (ms) de la última calibración aplicada; null si nunca se calibró. */
+  calibratedAt: number | null;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  recoilSensitivity: 1,
+  hitRadiusScale: 1,
+  volume: 0.8,
+  muted: false,
+  leftHanded: false,
+  thumbReliable: true,
+  calibratedAt: null,
+};
+
+export const SETTINGS_STORAGE_KEY = 'mata-patos-ar.settings.v1';
+
+const RANGES = {
+  recoilSensitivity: [0.5, 2],
+  hitRadiusScale: [0.7, 1.8],
+  volume: [0, 1],
+} as const;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function numeroSano(valor: unknown, fallback: number): number {
+  return typeof valor === 'number' && Number.isFinite(valor) ? valor : fallback;
+}
+
+/** Acota un ajuste parcial a los rangos válidos y rellena huecos con los valores por defecto. */
+export function sanitizeSettings(partial: Partial<AppSettings> | null | undefined): AppSettings {
+  const p = partial ?? {};
+  return {
+    recoilSensitivity: clamp(
+      numeroSano(p.recoilSensitivity, DEFAULT_SETTINGS.recoilSensitivity),
+      RANGES.recoilSensitivity[0],
+      RANGES.recoilSensitivity[1],
+    ),
+    hitRadiusScale: clamp(
+      numeroSano(p.hitRadiusScale, DEFAULT_SETTINGS.hitRadiusScale),
+      RANGES.hitRadiusScale[0],
+      RANGES.hitRadiusScale[1],
+    ),
+    volume: clamp(
+      numeroSano(p.volume, DEFAULT_SETTINGS.volume),
+      RANGES.volume[0],
+      RANGES.volume[1],
+    ),
+    muted: typeof p.muted === 'boolean' ? p.muted : DEFAULT_SETTINGS.muted,
+    leftHanded: typeof p.leftHanded === 'boolean' ? p.leftHanded : DEFAULT_SETTINGS.leftHanded,
+    thumbReliable:
+      typeof p.thumbReliable === 'boolean' ? p.thumbReliable : DEFAULT_SETTINGS.thumbReliable,
+    calibratedAt:
+      typeof p.calibratedAt === 'number' && Number.isFinite(p.calibratedAt)
+        ? p.calibratedAt
+        : DEFAULT_SETTINGS.calibratedAt,
+  };
+}
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function defaultStorage(): StorageLike | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Carga los ajustes guardados (o los valores por defecto si no hay nada válido). */
+export function loadSettings(storage: StorageLike | null = defaultStorage()): AppSettings {
+  if (!storage) {
+    return { ...DEFAULT_SETTINGS };
+  }
+  try {
+    const raw = storage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return { ...DEFAULT_SETTINGS };
+    }
+    return sanitizeSettings(JSON.parse(raw) as Partial<AppSettings>);
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+/** Guarda los ajustes ya saneados; si no hay almacenamiento disponible, no hace nada. */
+export function saveSettings(
+  settings: AppSettings,
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(sanitizeSettings(settings)));
+  } catch {
+    // Sin persistencia disponible: los ajustes solo viven en memoria.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Calibración inicial (Fase 6C): de las muestras del gesto a unos umbrales.
+// ---------------------------------------------------------------------------
+
+/** Muestra recogida durante la calibración (2 s con la pistola frente a la cámara). */
+export interface CalibrationSample {
+  confidence: number;
+  thumbExtension: number;
+  /** Velocidad de la palma en unidades normalizadas/s (hipot de velocity). */
+  palmSpeed: number;
+}
+
+export interface CalibrationResult {
+  /** Sensibilidad de recoil recomendada [0.6, 1.8]. */
+  recoilSensitivity: number;
+  /** false si el pulgar no alcanzó nunca un pico fiable: sin señal A (gatillo + micro-empujón estricto). */
+  thumbReliable: boolean;
+  avgConfidence: number;
+  /** Percentil 90 de la velocidad de la palma durante la calibración. */
+  palmSpeedP90: number;
+  maxThumbExtension: number;
+  samples: number;
+}
+
+/** Percentil `p` (0..1) de una lista de números; 0 si está vacía. */
+function percentil(valores: number[], p: number): number {
+  if (valores.length === 0) {
+    return 0;
+  }
+  const ordenados = [...valores].sort((a, b) => a - b);
+  const indice = Math.min(ordenados.length - 1, Math.floor(p * ordenados.length));
+  return ordenados[indice];
+}
+
+/**
+ * Traduce las muestras de calibración a unos ajustes de recoil a medida:
+ * - Mano lenta (p90 bajo): sensibilidad alta, gesto suave basta para disparar.
+ * - Mano brusca (p90 alto): sensibilidad baja, se exigen gestos más claros
+ *   para evitar disparos fantasma al mover la mano.
+ * - Confianza media baja: un poco más de sensibilidad compensa.
+ * - Pulgar que nunca despega: no fiable → disparo solo con micro-empujón.
+ */
+export function computeCalibration(samples: CalibrationSample[]): CalibrationResult {
+  if (samples.length === 0) {
+    return {
+      recoilSensitivity: DEFAULT_SETTINGS.recoilSensitivity,
+      thumbReliable: true,
+      avgConfidence: 0,
+      palmSpeedP90: 0,
+      maxThumbExtension: 0,
+      samples: 0,
+    };
+  }
+  const avgConfidence = samples.reduce((acc, s) => acc + s.confidence, 0) / samples.length;
+  const maxThumbExtension = Math.max(...samples.map((s) => s.thumbExtension));
+  const palmSpeedP90 = percentil(
+    samples.map((s) => s.palmSpeed),
+    0.9,
+  );
+
+  let sensibilidad = 1;
+  if (palmSpeedP90 < 0.45) {
+    sensibilidad = 1.45;
+  } else if (palmSpeedP90 < 0.75) {
+    sensibilidad = 1.2;
+  } else if (palmSpeedP90 > 1.8) {
+    sensibilidad = 0.8;
+  } else if (palmSpeedP90 > 1.3) {
+    sensibilidad = 0.9;
+  }
+  if (avgConfidence < 0.8) {
+    sensibilidad += 0.15;
+  }
+
+  return {
+    recoilSensitivity: Math.round(clamp(sensibilidad, 0.6, 1.8) * 100) / 100,
+    thumbReliable: maxThumbExtension >= 0.5,
+    avgConfidence: Math.round(avgConfidence * 100) / 100,
+    palmSpeedP90: Math.round(palmSpeedP90 * 100) / 100,
+    maxThumbExtension: Math.round(maxThumbExtension * 100) / 100,
+    samples: samples.length,
+  };
+}
+
+/**
+ * Aplica la sensibilidad (y el fallback sin pulgar) a la configuración de
+ * recoil: sensibilidad > 1 baja los umbrales (disparo más fácil),
+ * < 1 los sube (más estricto). Si el pulgar no es fiable por extensión, la
+ * señal A se desactiva pero el gatillo por proximidad (A2) se mantiene y se
+ * refuerza, y el micro-empujón (B) se activa como red de seguridad con un
+ * umbral alto y alineado con el cañón (sin él, ese usuario no puede disparar).
+ */
+export function effectiveRecoilConfig(
+  sensitivity: number,
+  thumbReliable: boolean,
+  base: RecoilConfig = RECOIL_CONFIG,
+): RecoilConfig {
+  const s = clamp(Number.isFinite(sensitivity) ? sensitivity : 1, 0.5, 2);
+  const cfg = mergeRecoilConfig(base);
+  cfg.pulgar = {
+    peakMin: clamp(cfg.pulgar.peakMin / s, 0.3, 0.8),
+    downMax: clamp(cfg.pulgar.downMax / s, 0.15, 0.8),
+    windowMs: Math.round(cfg.pulgar.windowMs * clamp(s, 0.8, 1.3)),
+    minDrop: Math.max(0.08, cfg.pulgar.minDrop / s),
+  };
+  cfg.gatillo = {
+    // Más sensible: basta acercar el pulgar un poco más lejos / disparar antes.
+    farMin: clamp(cfg.gatillo.farMin / s, 0.4, 0.85),
+    nearMax: clamp(cfg.gatillo.nearMax + (s - 1) * 0.1, 0.2, 0.5),
+    windowMs: Math.round(cfg.gatillo.windowMs * clamp(s, 0.8, 1.3)),
+    minDrop: Math.max(0.1, cfg.gatillo.minDrop / s),
+  };
+  cfg.microEmpuje = {
+    speedUpPerSec: Math.max(0.08, cfg.microEmpuje.speedUpPerSec / s),
+  };
+  cfg.microTiron = {
+    windowMs: cfg.microTiron.windowMs,
+    minDisplacement: Math.max(0.005, cfg.microTiron.minDisplacement / s),
+    minSpeedPerSec: Math.max(0.05, cfg.microTiron.minSpeedPerSec / s),
+  };
+  if (!thumbReliable) {
+    // A off; A2 reforzada (cerca más permisivo) y B como red estricta:
+    // umbral alto (≥0,85 u/s) y alineado con el cañón en el detector, para
+    // que apuntar rápido no dispare pero un empujón-dedito deliberado, sí.
+    cfg.signals.pulgar = false;
+    cfg.gatillo = {
+      ...cfg.gatillo,
+      nearMax: clamp(cfg.gatillo.nearMax + 0.08, 0.2, 0.5),
+    };
+    cfg.signals.microEmpuje = true;
+    cfg.microEmpuje = {
+      speedUpPerSec: Math.max(cfg.microEmpuje.speedUpPerSec, 0.85),
+    };
+  }
+  return cfg;
+}
