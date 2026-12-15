@@ -174,7 +174,7 @@ export const GAME_CONFIG = {
   pointsPerDuck: 100,
   /** Bonus si el primer disparo de la ronda abate un pato. */
   firstShotBonus: 50,
-  /** Penalización por pato escapado: 0 (solo cuenta para el umbral del 60%). */
+  /** Penalización por pato escapado: 0 (solo cuenta para el cupo de la ronda). */
   escapedPenalty: 0,
   /** Puntos que resta disparar al perro risueño. */
   dogPenalty: 100,
@@ -184,26 +184,60 @@ export const GAME_CONFIG = {
   goldenScoreMultiplier: 5,
   /** Multiplicador de velocidad del pato dorado. */
   goldenSpeedMultiplier: 1.4,
+  /** Recogida de aves abatidas por el perro: siempre (1). Ya no es aleatoria. */
+  retrieveChance: 1,
+  /** Combo por racha: bonus extra desde este acierto consecutivo… */
+  comboStartStreak: 3,
+  /** …sumando este bonus por cada acierto más de la racha… */
+  comboPointsPerStreak: 25,
+  /** …hasta este máximo (la racha se rompe al fallar, al perro o a una protegida). */
+  comboMaxBonus: 100,
+  /** Viento: deriva horizontal máxima de la ronda 1 (unidades de pantalla/s). */
+  windBaseMax: 0.05,
+  /** +deriva máxima por ronda hasta windMax. */
+  windPerRound: 0.012,
+  windMax: 0.18,
+  /** Probabilidad de que una aparición sea una bandada en formación (3–4 aves). */
+  flockChance: 0.16,
+  /** Aves evasivas: probabilidad base (ronda 1), +por ronda, con tope. */
+  evasiveBaseChance: 0.12,
+  evasivePerRound: 0.04,
+  evasiveMaxChance: 0.35,
 } as const;
 
 /**
- * Parámetros por dificultad. Normal está ajustado para ser fácil y
- * divertido (rondas 1–3 cómodas); difícil recorta munición y tiempo.
+ * Probabilidad de que un ave sea evasiva (zigzaguea y esquiva al disparar):
+ * crece por ronda y según la especie (paloma/colibrí, muy escurridizas;
+ * cóndor, muy poco).
+ */
+export function evasiveChanceFor(round: number, species: Species): number {
+  const base = Math.min(
+    GAME_CONFIG.evasiveMaxChance,
+    GAME_CONFIG.evasiveBaseChance + Math.max(0, round - 1) * GAME_CONFIG.evasivePerRound,
+  );
+  const factor =
+    species === 'paloma' ? 1.5 : species === 'colibri' ? 1.8 : species === 'condor' ? 0.5 : 1;
+  return Math.min(0.6, base * factor);
+}
+
+/**
+ * Parámetros por dificultad. Normal es suave (más tiempo y munición,
+ * aves más lentas y cupo del 50 %); difícil recorta munición y tiempo.
  */
 export const DIFFICULTY_CONFIG: Record<Difficulty, DifficultyParams> = {
   normal: {
     ducksBase: 5,
     ducksStepEveryRounds: 2,
     ducksCap: 10,
-    ammoPerDuck: 3,
-    requiredHitRatio: 0.6,
-    speedBaseWorld: 3,
-    speedPerRound: 1.12,
-    speedCapWorld: 8,
-    roundTimeSeconds: 30,
-    flightTimeBaseMs: 12000,
-    flightTimeStepMs: 1000,
-    flightTimeMinMs: 6000,
+    ammoPerDuck: 4,
+    requiredHitRatio: 0.5,
+    speedBaseWorld: 2.4,
+    speedPerRound: 1.08,
+    speedCapWorld: 6.5,
+    roundTimeSeconds: 35,
+    flightTimeBaseMs: 14000,
+    flightTimeStepMs: 800,
+    flightTimeMinMs: 8000,
     goldenChance: 0.05,
   },
   hard: {
@@ -212,13 +246,13 @@ export const DIFFICULTY_CONFIG: Record<Difficulty, DifficultyParams> = {
     ducksCap: 10,
     ammoPerDuck: 2,
     requiredHitRatio: 0.6,
-    speedBaseWorld: 3.8,
-    speedPerRound: 1.12,
-    speedCapWorld: 8,
-    roundTimeSeconds: 25,
-    flightTimeBaseMs: 10000,
+    speedBaseWorld: 3.4,
+    speedPerRound: 1.1,
+    speedCapWorld: 7.2,
+    roundTimeSeconds: 28,
+    flightTimeBaseMs: 11000,
     flightTimeStepMs: 1000,
-    flightTimeMinMs: 5000,
+    flightTimeMinMs: 6000,
     goldenChance: 0.25,
   },
 };

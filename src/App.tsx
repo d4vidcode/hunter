@@ -21,7 +21,19 @@ import {
 } from './game/leaderboard';
 import { loadHighscore, saveHighscore, type Highscore } from './game/highscore';
 import {
+  loadProgression,
+  recordRun,
+  type AchievementId,
+  type ProgressionState,
+} from './game/achievements';
+import { codigoSemilla, semillaDelDia } from './game/seed';
+import { isDogSkinUnlocked, type DogSkinId } from './game/skins';
+import {
+  playCatchSound,
+  playDogBarkSound,
   playDogLaughSound,
+  playDogSniffSound,
+  playDogYelpSound,
   playEscapeSound,
   playFailSound,
   playHitSound,
@@ -29,7 +41,9 @@ import {
   playRoundClearSound,
   playShootSound,
   precargarAudio,
+  setBackgroundMusic,
   setMasterVolume,
+  stopBackgroundMusic,
 } from './game/sound';
 import {
   computeCalibration,
@@ -102,6 +116,20 @@ export default function App() {
   );
   const [highscore, setHighscore] = useState<Highscore>(() => loadHighscore());
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
+  // Progreso meta: estadísticas acumuladas y logros desbloqueados.
+  const [progression, setProgression] = useState<ProgressionState>(() => loadProgression());
+  const [newlyUnlocked, setNewlyUnlocked] = useState<AchievementId[]>([]);
+  const unlockedAchievementIds = useMemo(
+    () => Object.keys(progression.unlocked) as AchievementId[],
+    [progression],
+  );
+  const unlockedAchievementSet = useMemo(
+    () => new Set<string>(unlockedAchievementIds),
+    [unlockedAchievementIds],
+  );
+  const effectiveDogSkin: DogSkinId = isDogSkinUnlocked(settings.dogSkin, unlockedAchievementSet)
+    ? settings.dogSkin
+    : 'cobrizo';
   const [highlightEntryKey, setHighlightEntryKey] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>(() => {
     try {
@@ -135,10 +163,17 @@ export default function App() {
   const calibrationSamplesRef = useRef<CalibrationSample[]>([]);
   // A dónde volver tras recalibrar: partida normal o práctica (Fase 6C).
   const afterCalibrationRef = useRef<'playing' | 'practice'>('playing');
+  // Semilla pendiente (reto diario/código) que se aplicará al terminar la calibración.
+  const pendingSeedRef = useRef<{ seed: number | null; daily: boolean }>({
+    seed: null,
+    daily: false,
+  });
 
+  const isPointerMode = settings.controlMode === 'puntero';
   const { videoRef, setVideoRef, isReady, isRequesting, error, start, stop } = useCamera();
   const handTracking = useHandTracking(videoRef, {
-    enabled: phase === 'playing' || phase === 'practice' || phase === 'calibration',
+    enabled:
+      (phase === 'playing' || phase === 'practice' || phase === 'calibration') && !isPointerMode,
   });
 
   // Ref del estado para validar disparos sin recrear el callback de onShoot.
@@ -183,24 +218,43 @@ export default function App() {
     [videoRef],
   );
 
+  // Disparo en modo puntero (ratón/táctil, sin cámara): la mira ya viene en
+  // coordenadas normalizadas de pantalla y la bala nace en la propia mira.
+  const handlePointerShoot = useCallback((aim: { x: number; y: number }) => {
+    const estado = gameStateRef.current;
+    if (estado.status !== 'playing' || estado.ammoPerRound <= 0) {
+      return;
+    }
+    playShootSound(isMutedRef.current);
+    vibrar(25);
+    dispatch({ type: 'SHOOT', aim, muzzle: aim, now: performance.now() });
+  }, []);
+
   const pistol = usePistolTrigger(videoRef, handTracking.landmarks, {
     onShoot: (event) => handleShoot(event),
-    enabled: (phase === 'playing' || phase === 'practice') && !isPaused && !showSettings,
+    enabled:
+      (phase === 'playing' || phase === 'practice') && !isPaused && !showSettings && !isPointerMode,
     recoilConfig,
     mirror: !settings.leftHanded,
   });
 
   // Empieza (o reinicia) la partida: limpia pausas/banner y da margen de tracking.
-  const beginGame = useCallback(() => {
-    setIsPaused(false);
-    setIsAutoPaused(false);
-    setIsNewRecord(false);
-    setRoundBanner(null);
-    setHighlightEntryKey(null);
-    lastHandSeenRef.current = performance.now();
-    dispatch({ type: 'START_GAME', difficulty });
-    setPhase('playing');
-  }, [difficulty]);
+  // Con semilla (reto diario/código compartido) la secuencia de apariciones es determinista.
+  const beginGame = useCallback(
+    (seed?: number | null, daily = false) => {
+      const semilla = typeof seed === 'number' ? seed : null;
+      setIsPaused(false);
+      setIsAutoPaused(false);
+      setIsNewRecord(false);
+      setNewlyUnlocked([]);
+      setRoundBanner(null);
+      setHighlightEntryKey(null);
+      lastHandSeenRef.current = performance.now();
+      dispatch({ type: 'START_GAME', difficulty, seed: semilla, daily: semilla !== null && daily });
+      setPhase('playing');
+    },
+    [difficulty],
+  );
 
   // Modo práctica (Fase 6C): oleadas sin rondas ni vidas para probar gesto y disparo.
   const beginPractice = useCallback(() => {
@@ -242,9 +296,11 @@ export default function App() {
   const startAfterCalibration = useCallback(() => {
     if (afterCalibrationRef.current === 'practice') {
       beginPractice();
-    } else {
-      beginGame();
+      return;
     }
+    const pendiente = pendingSeedRef.current;
+    pendingSeedRef.current = { seed: null, daily: false };
+    beginGame(pendiente.seed, pendiente.daily);
   }, [beginGame, beginPractice]);
 
   // Mano visible: refresca el temporizador y reanuda si fue pausa automática.
@@ -258,10 +314,15 @@ export default function App() {
     }
   }, [handTracking.landmarks]);
 
-  // Pausa automática suave: 3 s sin mano en juego pausan la partida.
+  // Pausa automática suave: 3 s sin mano en juego pausan la partida (solo cámara).
   useEffect(() => {
     const intervalo = window.setInterval(() => {
-      if (phase !== 'playing' || gameState.status !== 'playing' || isPausedRef.current) {
+      if (
+        isPointerMode ||
+        phase !== 'playing' ||
+        gameState.status !== 'playing' ||
+        isPausedRef.current
+      ) {
         return;
       }
       if (performance.now() - lastHandSeenRef.current > 3000) {
@@ -270,7 +331,7 @@ export default function App() {
       }
     }, 250);
     return () => window.clearInterval(intervalo);
-  }, [phase, gameState.status]);
+  }, [phase, gameState.status, isPointerMode]);
 
   // Calibración (Fase 8): gesto pistola sostenido 2 s -> a jugar.
   useEffect(() => {
@@ -303,12 +364,13 @@ export default function App() {
   // Efectos de sonido por transición del motor: acierto, escape, ronda superada
   // y vida perdida/game over (el disparo suena en handleShoot).
   const prevGameStateRef = useRef(gameState);
+  const ultimoOlfateoRef = useRef(0);
   useEffect(() => {
     const prev = prevGameStateRef.current;
     const actual = gameState;
     if (prev.status === 'playing') {
       if (actual.hits > prev.hits) {
-        playHitSound(isMuted);
+        playHitSound(isMuted, actual.streak);
         vibrar(50);
       }
       const perroAlcanzado = prev.dog?.state === 'walking' && actual.dog?.state === 'laughing';
@@ -317,6 +379,25 @@ export default function App() {
         playDogLaughSound(isMuted);
         vibrar([70, 40, 70]);
       }
+      // Ladrido al aparecer paseando y al lanzarse a por un ave que cae.
+      if (
+        (!prev.dog && actual.dog?.state === 'walking') ||
+        (prev.dog?.state === 'walking' && actual.dog?.state === 'retrieving')
+      ) {
+        playDogBarkSound(isMuted);
+      }
+      // Quejido al pasar de reírse a huir.
+      if (prev.dog?.state === 'laughing' && actual.dog?.state === 'fleeing') {
+        playDogYelpSound(isMuted);
+      }
+      // Olfateo periódico mientras pasea o espera bajo el ave que cae.
+      const olfateando =
+        actual.dog?.state === 'walking' ||
+        (actual.dog?.state === 'retrieving' && !actual.dog.hasCaught);
+      if (olfateando && performance.now() - ultimoOlfateoRef.current > 3200) {
+        ultimoOlfateoRef.current = performance.now();
+        playDogSniffSound(isMuted);
+      }
       // Impacto a una protegida: efecto negativo nuevo que no es el del perro.
       const ultimoIdEfectoPrev = prev.effects.reduce((max, e) => Math.max(max, e.id), -1);
       const impactoProtegida = actual.effects.some((e) => e.id > ultimoIdEfectoPrev && e.score < 0);
@@ -324,17 +405,30 @@ export default function App() {
         playProtectedSound(isMuted);
         vibrar(70);
       }
+      if (
+        prev.dog?.state === 'retrieving' &&
+        actual.dog?.state === 'retrieving' &&
+        actual.dog.hasCaught &&
+        !prev.dog.hasCaught
+      ) {
+        playCatchSound(isMuted);
+        vibrar(40);
+      }
       if (actual.escapedInRound > prev.escapedInRound) {
         playEscapeSound(isMuted);
       }
       if (actual.round > prev.round) {
         playRoundClearSound(isMuted);
         const perfect = prev.ducksInRound > 0 && prev.hitsInRound >= prev.ducksInRound;
+        const vientoAviso =
+          Math.abs(actual.wind) > 0.04
+            ? ` 🌬️${actual.wind > 0 ? '→' : '←'}`
+            : '';
         roundBannerKeyRef.current += 1;
         setRoundBanner({
           text: perfect
-            ? '¡PERFECT! 🦆'
-            : `¡Ronda ${actual.round}! ${prev.hitsInRound}/${prev.ducksInRound} aves`,
+            ? `¡PERFECT! 🦆${vientoAviso}`
+            : `¡Ronda ${actual.round}! ${prev.hitsInRound}/${prev.ducksInRound} aves${vientoAviso}`,
           kind: perfect ? 'perfect' : 'success',
           key: roundBannerKeyRef.current,
         });
@@ -354,10 +448,31 @@ export default function App() {
         const resultado = saveHighscore(actual.score, actual.round);
         setHighscore(resultado.highscore);
         setIsNewRecord(resultado.isRecord);
+        const resultadoProgreso = recordRun({
+          hunts: actual.hits,
+          goldenHunts: actual.goldenHits,
+          score: actual.score,
+          round: actual.round,
+          perfectRounds: actual.perfectRounds,
+          dogHits: actual.dogHits,
+          protectedHits: actual.protectedHits,
+          bestStreak: actual.bestStreak,
+          daily: actual.daily,
+        });
+        setProgression(resultadoProgreso.state);
+        setNewlyUnlocked(resultadoProgreso.newlyUnlocked);
       }
     }
     prevGameStateRef.current = actual;
   }, [gameState, isMuted]);
+
+  // Música de fondo: suena durante la partida (sin pausa ni mute) y la
+  // intensidad/tempo crecen con la ronda (`musicParamsForRound` en sound.ts).
+  useEffect(() => {
+    const activa = gameState.status === 'playing' && !isPaused && !isAutoPaused && !isMuted;
+    setBackgroundMusic(activa, gameState.round);
+  }, [gameState.status, gameState.round, isMuted, isPaused, isAutoPaused]);
+  useEffect(() => () => stopBackgroundMusic(), []);
 
   // El banner de ronda se apaga solo tras su animación.
   useEffect(() => {
@@ -420,8 +535,13 @@ export default function App() {
 
   const handlePlay = useCallback(async () => {
     precargarAudio(); // dentro del gesto del usuario (política de autoplay)
+    if (isPointerMode) {
+      beginGame();
+      return;
+    }
     const ok = await start();
     if (ok) {
+      pendingSeedRef.current = { seed: null, daily: false };
       lastHandSeenRef.current = performance.now();
       afterCalibrationRef.current = 'playing';
       calibrationStartRef.current = 0;
@@ -429,16 +549,52 @@ export default function App() {
       setCalibrationProgress(0);
       setPhase('calibration');
     }
-  }, [start]);
+  }, [start, isPointerMode, beginGame]);
+
+  // Partida con semilla (reto diario o código compartido): calibra igual que
+  // la normal y aplica la semilla al empezar (startAfterCalibration).
+  const beginSeededPlay = useCallback(
+    async (seed: number, daily: boolean) => {
+      precargarAudio();
+      if (isPointerMode) {
+        beginGame(seed, daily);
+        return;
+      }
+      const ok = await start();
+      if (ok) {
+        pendingSeedRef.current = { seed, daily };
+        lastHandSeenRef.current = performance.now();
+        afterCalibrationRef.current = 'playing';
+        calibrationStartRef.current = 0;
+        calibrationSamplesRef.current = [];
+        setCalibrationProgress(0);
+        setPhase('calibration');
+      }
+    },
+    [start, isPointerMode, beginGame],
+  );
+  const handleDailyPlay = useCallback(() => {
+    void beginSeededPlay(semillaDelDia(new Date()), true);
+  }, [beginSeededPlay]);
+  const handleSeedPlay = useCallback(
+    (seed: number) => {
+      void beginSeededPlay(seed, false);
+    },
+    [beginSeededPlay],
+  );
 
   // Práctica (Fase 6C): pide cámara y entra directo, sin pasar por calibración.
   const handlePractice = useCallback(async () => {
     precargarAudio();
+    if (isPointerMode) {
+      beginPractice();
+      return;
+    }
     const ok = await start();
     if (ok) {
       beginPractice();
     }
-  }, [start, beginPractice]);
+  }, [start, beginPractice, isPointerMode]);
 
   // Recalibrar desde el panel (solo con la cámara activa, en partida o práctica).
   const handleRecalibrate = useCallback(() => {
@@ -516,6 +672,8 @@ export default function App() {
       disparosRonda: gameState.shotsInRound,
       aciertosRonda: gameState.hitsInRound,
       aciertosNecesarios: gameState.requiredHits,
+      racha: gameState.streak,
+      viento: gameState.wind,
     }),
     [
       gameState.score,
@@ -529,6 +687,8 @@ export default function App() {
       gameState.shotsInRound,
       gameState.hitsInRound,
       gameState.requiredHits,
+      gameState.streak,
+      gameState.wind,
     ],
   );
 
@@ -542,7 +702,12 @@ export default function App() {
       settings={settings}
       onChange={updateSettings}
       onClose={() => setShowSettings(false)}
-      onRecalibrate={phase === 'playing' || phase === 'practice' ? handleRecalibrate : undefined}
+      onRecalibrate={
+        (phase === 'playing' || phase === 'practice') && !isPointerMode
+          ? handleRecalibrate
+          : undefined
+      }
+      unlockedAchievements={unlockedAchievementIds}
     />
   ) : null;
 
@@ -560,8 +725,10 @@ export default function App() {
             leaderboard={leaderboard}
             canSaveScore={entraEnLeaderboard(gameState.score, leaderboard)}
             highlightKey={highlightEntryKey}
+            seedCode={gameState.seed !== null ? codigoSemilla(gameState.seed) : null}
+            nuevosLogros={newlyUnlocked}
             onSaveScore={handleSaveScore}
-            onRetry={beginGame}
+            onRetry={() => beginGame(gameState.seed, gameState.daily)}
             onHome={handleStopCamera}
           />
           {settingsPanel}
@@ -603,6 +770,12 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onOpenSettings={openSettings}
           practice={phase === 'practice'}
+          reticleSkin={settings.reticleSkin}
+          dogSkin={effectiveDogSkin}
+          pointerMode={isPointerMode}
+          onPointerShoot={handlePointerShoot}
+          settingsOpen={showSettings}
+          wind={gameState.wind}
         />
         {settingsPanel}
       </>
@@ -623,7 +796,7 @@ export default function App() {
           canSaveScore={entraEnLeaderboard(gameState.score, leaderboard)}
           highlightKey={highlightEntryKey}
           onSaveScore={handleSaveScore}
-          onRetry={beginGame}
+          onRetry={() => beginGame(gameState.seed, gameState.daily)}
           onHome={handleStopCamera}
         />
         {settingsPanel}
@@ -665,6 +838,12 @@ export default function App() {
         difficulty={difficulty}
         onDifficultyChange={handleDifficultyChange}
         leaderboard={leaderboard}
+        onDaily={handleDailyPlay}
+        onSeedPlay={handleSeedPlay}
+        codigoDiario={codigoSemilla(semillaDelDia(new Date()))}
+        logrosDesbloqueados={unlockedAchievementIds}
+        controlMode={settings.controlMode}
+        onControlModeChange={(mode) => updateSettings({ controlMode: mode })}
       />
       {settingsPanel}
     </>

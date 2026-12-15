@@ -20,6 +20,10 @@ export interface HudState {
   aciertosRonda: number;
   /** Aciertos mínimos para superar la ronda (panel inferior HIT, denominador). */
   aciertosNecesarios: number;
+  /** Racha de aciertos seguidos (combo); el HUD la muestra desde 2. */
+  racha: number;
+  /** Viento de la ronda en unidades de pantalla/s (+ a la derecha). */
+  viento: number;
 }
 
 /** Banner central de transición entre rondas (Fase 7). */

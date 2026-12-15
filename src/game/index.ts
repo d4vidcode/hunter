@@ -4,12 +4,23 @@ export {
   duck3DOf,
   updateDuck,
   DUCK_BOUNDS,
+  FALLEN_Y,
   HORIZON_Y,
   GOLDEN_SPEED_MULTIPLIER,
   GOLDEN_SCORE_MULTIPLIER,
 } from './duck';
 export type { Duck, DuckSpawnSide, DuckState } from './duck';
-export { createDog, dogContainsPoint, updateDog, DOG_PENALTY, DOG_Y } from './dog';
+export {
+  createDog,
+  createRetrievingDog,
+  dogContainsPoint,
+  updateDog,
+  DOG_PENALTY,
+  DOG_RETRIEVE_QUEUE_SHOW_MS,
+  DOG_RETRIEVE_SHOW_MS,
+  DOG_Y,
+  enqueueRetrieval,
+} from './dog';
 export type { Dog, DogState } from './dog';
 export {
   gameReducer,
@@ -58,6 +69,39 @@ export {
   SPECIES_SPAWN_WEIGHTS,
 } from './config.ts';
 export type { DifficultyParams, Species } from './config.ts';
+export {
+  codigoSemilla,
+  claveFecha,
+  decodificarSemilla,
+  hashTexto,
+  normalizeSeed,
+  semillaDelDia,
+  siguienteAleatorio,
+} from './seed';
+export type { RandomFn } from './seed';
+export {
+  ACHIEVEMENTS,
+  checkAchievements,
+  loadProgression,
+  recordRun,
+  saveProgression,
+  sanitizeProgression,
+} from './achievements';
+export type {
+  AchievementDef,
+  AchievementId,
+  ProgressionState,
+  ProgressionStats,
+  RunResult,
+} from './achievements';
+export {
+  DOG_SKIN_IDS,
+  DOG_SKINS,
+  RETICLE_SKIN_IDS,
+  RETICLE_SKINS,
+  isDogSkinUnlocked,
+} from './skins';
+export type { DogSkin, DogSkinId, ReticleSkin, ReticleSkinId } from './skins';
 export { loadHighscore, saveHighscore } from './highscore';
 export type { Highscore } from './highscore';
 export {
@@ -78,11 +122,18 @@ export {
   NES_PALETTE,
 } from './render';
 export {
+  musicParamsForRound,
+  playCatchSound,
+  playDogBarkSound,
+  playDogLaughSound,
+  playDogSniffSound,
+  playDogYelpSound,
   playEscapeSound,
   playFailSound,
   playHitSound,
   playProtectedSound,
   playRoundClearSound,
   playShootSound,
-  playDogLaughSound,
+  setBackgroundMusic,
+  stopBackgroundMusic,
 } from './sound';

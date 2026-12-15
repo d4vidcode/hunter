@@ -1,4 +1,10 @@
 import { GAME_CONFIG, SPECIES_RULES, type Species } from './game/config.ts';
+import {
+  DOG_SKIN_IDS,
+  RETICLE_SKIN_IDS,
+  type DogSkinId,
+  type ReticleSkinId,
+} from './game/skins.ts';
 import { mergeRecoilConfig, RECOIL_CONFIG, type RecoilConfig } from './vision/pistolDetector.ts';
 
 /**
@@ -31,7 +37,17 @@ export interface AppSettings {
   goldenChanceMultiplier: number;
   /** Penalización por alcanzar una protegida [0, 500] puntos. */
   protectedPenalty: number;
+  /** Skin cosmética de la mira (gratuita). */
+  reticleSkin: ReticleSkinId;
+  /** Skin cosmética del perro (las no cobrizas exigen logro; ver game/skins.ts). */
+  dogSkin: DogSkinId;
+  /** Modo de control: cámara con mano-pistola o puntero (ratón/táctil, sin cámara ni MediaPipe). */
+  controlMode: ControlMode;
 }
+
+/** Modos de control seleccionables en la pantalla de inicio. */
+export type ControlMode = 'camara' | 'puntero';
+export const CONTROL_MODES: ControlMode[] = ['camara', 'puntero'];
 
 function todosLosMultiplicadores(): Record<Species, number> {
   return Object.fromEntries(
@@ -50,6 +66,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   speciesMultipliers: todosLosMultiplicadores(),
   goldenChanceMultiplier: 1,
   protectedPenalty: GAME_CONFIG.protectedPenalty,
+  reticleSkin: 'clasica',
+  dogSkin: 'cobrizo',
+  controlMode: 'camara',
 };
 
 export const SETTINGS_STORAGE_KEY = 'mata-patos-ar.settings.v1';
@@ -68,6 +87,13 @@ function clamp(value: number, min: number, max: number): number {
 
 function numeroSano(valor: unknown, fallback: number): number {
   return typeof valor === 'number' && Number.isFinite(valor) ? valor : fallback;
+}
+
+/** Devuelve el id solo si está entre los válidos; si no, el fallback (skins). */
+function idSano<T extends string>(valor: unknown, validos: readonly T[], fallback: T): T {
+  return typeof valor === 'string' && (validos as readonly string[]).includes(valor)
+    ? (valor as T)
+    : fallback;
 }
 
 /** Acota un ajuste parcial a los rangos válidos y rellena huecos con los valores por defecto. */
@@ -110,6 +136,9 @@ export function sanitizeSettings(partial: Partial<AppSettings> | null | undefine
         RANGES.protectedPenalty[1],
       ),
     ),
+    reticleSkin: idSano(p.reticleSkin, RETICLE_SKIN_IDS, DEFAULT_SETTINGS.reticleSkin),
+    dogSkin: idSano(p.dogSkin, DOG_SKIN_IDS, DEFAULT_SETTINGS.dogSkin),
+    controlMode: idSano(p.controlMode, CONTROL_MODES, DEFAULT_SETTINGS.controlMode),
   };
 }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ACHIEVEMENTS, type AchievementId } from '../game/achievements';
 import type { Highscore } from '../game/highscore';
 import type { LeaderboardEntry } from '../game/leaderboard';
 
@@ -16,6 +17,10 @@ interface GameOverScreenProps {
   canSaveScore: boolean;
   /** Clave de la entrada recién guardada para resaltarla, o null. */
   highlightKey: string | null;
+  /** Código de la semilla de esta partida (reto diario/compartido), o null si fue normal. */
+  seedCode?: string | null;
+  /** Logros desbloqueados por esta partida. */
+  nuevosLogros?: AchievementId[];
   onSaveScore: (name: string) => void;
   /** Reintenta directamente con la cámara ya abierta. */
   onRetry: () => void;
@@ -40,9 +45,32 @@ export function GameOverScreen({
   onSaveScore,
   onRetry,
   onHome,
+  seedCode = null,
+  nuevosLogros = [],
 }: GameOverScreenProps) {
   const [nombre, setNombre] = useState('');
   const [guardado, setGuardado] = useState(false);
+  const [mensajeCompartir, setMensajeCompartir] = useState<string | null>(null);
+  const compartirReto = async () => {
+    if (!seedCode) {
+      return;
+    }
+    const texto = `🦆 Hunter · Reto ${seedCode}: he hecho ${puntuacion} pts (ronda ${ronda}). ¿Lo igualas? Pega el código en la pantalla de inicio.`;
+    if (typeof navigator !== 'undefined' && 'share' in navigator) {
+      try {
+        await navigator.share({ title: 'Hunter — Reto', text: texto });
+        return;
+      } catch {
+        // Compartir cancelado o no disponible: seguimos al portapapeles.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(texto);
+      setMensajeCompartir('¡Reto copiado! Pégalo donde quieras.');
+    } catch {
+      setMensajeCompartir(texto);
+    }
+  };
   const estadisticas = [
     { etiqueta: 'Puntuación final', valor: String(puntuacion) },
     { etiqueta: 'Ronda alcanzada', valor: String(ronda) },
@@ -81,6 +109,49 @@ export function GameOverScreen({
         🏆 Récord: {highscore.puntuacion} pts · ronda {highscore.ronda}
         {isRecord && puntuacion > 0 ? ' — ¡lo has batido!' : ''}
       </p>
+
+      {nuevosLogros.length > 0 && (
+        <section
+          aria-label="Logros desbloqueados"
+          className="mt-4 w-full max-w-md rounded-xl bg-amber-400/15 px-4 py-3 ring-1 ring-amber-300/50"
+        >
+          <h2 className="text-xs font-black tracking-widest text-amber-300 uppercase">
+            🏅 Logros desbloqueados
+          </h2>
+          <ul className="mt-2 space-y-1 text-left">
+            {nuevosLogros.map((id) => {
+              const logro = ACHIEVEMENTS.find((a) => a.id === id);
+              return (
+                <li key={id} className="flex items-baseline gap-2">
+                  <span aria-hidden="true">{logro?.icon ?? '🏅'}</span>
+                  <span className="font-bold">{logro?.name ?? id}</span>
+                  {logro && <span className="text-sm text-white/70">{logro.description}</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {seedCode && (
+        <div className="mt-4 flex w-full max-w-md flex-col items-center gap-2 rounded-xl bg-white/5 px-4 py-3">
+          <p className="font-bold text-white/85">
+            Reto <code className="text-amber-200">{seedCode}</code> · comparte la caza
+          </p>
+          <button
+            type="button"
+            onClick={() => void compartirReto()}
+            className={`cursor-pointer rounded-full bg-white/15 px-5 py-2 font-bold text-white ring-1 ring-white/30 transition hover:bg-white/25 ${FOCO}`}
+          >
+            🔗 Compartir reto
+          </button>
+          {mensajeCompartir && (
+            <p role="status" className="text-sm text-emerald-200">
+              {mensajeCompartir}
+            </p>
+          )}
+        </div>
+      )}
 
       {canSaveScore && !guardado && (
         <form

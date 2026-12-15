@@ -35,13 +35,13 @@ pequeñas y lentas; al acercarse, grandes y rápidas).
 7. **Dispara** bajando el pulgar de golpe, como el martillo de una pistola real. También
    disparan el micro-empujón de la mano alineado con el cañón y cerrar de golpe el dedo medio
    o el anular si los llevas extendidos.
-8. **Reglas de ronda**: munición limitada (3 balas por ave en modo normal, 2 en difícil),
-   **3 vidas** y **30 s por ronda** (25 s en difícil). Al quedarte sin balas —y sin ninguna en
+8. **Reglas de ronda**: munición limitada (4 balas por ave en modo normal, 2 en difícil),
+   **3 vidas** y **35 s por ronda** (28 s en difícil). Al quedarte sin balas —y sin ninguna en
    vuelo— la ronda se cierra en el acto. Cada ave abatida suma 100 puntos (+50 extra si es con
    el primer disparo de la ronda); las escapadas no restan. Para superar una ronda hay que
-   abatir al menos el **60 % de las aves abatibles aparecidas** (patos y palomas); si no lo
+   abatir al menos el **50 % de las aves abatibles aparecidas en normal** (60 % en difícil) (patos y palomas); si no lo
    consigues, pierdes una vida. Desde la ronda 3 vuelan 2 aves a la vez y la velocidad crece
-   un 12 % por ronda. La configuración completa vive en `src/game/config.ts`.
+   un 8 % por ronda en normal. La configuración completa vive en `src/game/config.ts`.
 9. **Aves protegidas** 🛡️ (cóndor, cuervo, gallito, águila, búho, guacamayo, pelícano, cigüeña,
    carpintero y colibrí): no se pueden matar. Si una bala las alcanza, huyen y restan
    **200 puntos** (configurable). Son raras por diseño: por defecto solo el 8 % de las

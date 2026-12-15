@@ -1,5 +1,14 @@
-import { createDuck, duck3DOf, updateDuck, type Duck } from './duck.ts';
-import { createDog, dogContainsPoint, nextDogAt, updateDog, DOG_PENALTY, type Dog } from './dog.ts';
+import { createDuck, duck3DOf, FALLEN_Y, updateDuck, type Duck } from './duck.ts';
+import {
+  createDog,
+  createRetrievingDog,
+  dogContainsPoint,
+  enqueueRetrieval,
+  nextDogAt,
+  updateDog,
+  DOG_PENALTY,
+  type Dog,
+} from './dog.ts';
 import {
   createBullet,
   findBulletHit,
@@ -15,7 +24,9 @@ import {
   getProtectedPenalty,
   isHuntableSpecies,
   type Difficulty,
+  type Species,
 } from './config.ts';
+import { normalizeSeed, siguienteAleatorio, type RandomFn } from './seed.ts';
 
 export type { Difficulty } from './config.ts';
 
@@ -29,6 +40,8 @@ export interface HitEffect {
   score: number;
   bornAt: number;
   lifeMs: number;
+  /** Racha en el momento del acierto, solo si hubo bonus de combo (≥3). */
+  combo?: number;
 }
 
 export const HIT_EFFECT_LIFE_MS = 900;
@@ -60,7 +73,7 @@ export interface GameState {
   ducksInRound: number;
   /** Patos que aún no han aparecido. */
   ducksToSpawnRemaining: number;
-  /** Aciertos mínimos para superar la ronda (60 % de las abatibles aparecidas). */
+  /** Aciertos mínimos para superar la ronda (cupo según dificultad). */
   requiredHits: number;
   /** Abatibles (pato/paloma) que han aparecido en la ronda: base del cupo. */
   huntableInRound: number;
@@ -72,6 +85,26 @@ export interface GameState {
   shotsInRound: number;
   /** Modo práctica (Fase 6C): oleadas sin vidas, sin rondas y con munición casi infinita. */
   practice: boolean;
+  /** Semilla determinista de la partida (reto diario/código compartido), o null = azar normal. */
+  seed: number | null;
+  /** Estado del PRNG mulberry32 cuando hay semilla (ver seed.ts). */
+  rngState: number;
+  /** true si esta partida es el reto diario (misma semilla para todos ese día). */
+  daily: boolean;
+  /** Aves doradas abatidas en la partida (logros). */
+  goldenHits: number;
+  /** Protegidas alcanzadas en la partida (logros/estadísticas). */
+  protectedHits: number;
+  /** Veces que se alcanzó al perro en la partida (logros). */
+  dogHits: number;
+  /** Rondas perfectas en la partida: todas las abatibles abatidas (logros). */
+  perfectRounds: number;
+  /** Racha de aciertos seguidos (combo): se rompe al fallar, al perro o a una protegida. */
+  streak: number;
+  /** Mejor racha de la partida (logros). */
+  bestStreak: number;
+  /** Viento de la ronda: deriva horizontal en unidades de pantalla/s (+ derecha). */
+  wind: number;
   nextDuckId: number;
   nextBulletId: number;
   nextEffectId: number;
@@ -107,6 +140,22 @@ export const flightTimeMsForRound = (round: number, difficulty: Difficulty = 'no
   const cfg = DIFFICULTY_CONFIG[difficulty];
   return Math.max(cfg.flightTimeMinMs, cfg.flightTimeBaseMs - (round - 1) * cfg.flightTimeStepMs);
 };
+/** Bonus de combo para una racha dada: 0 hasta comboStartStreak, luego +25/acierto (máx 100). */
+export const comboBonusForStreak = (streak: number): number =>
+  streak < GAME_CONFIG.comboStartStreak
+    ? 0
+    : Math.min(
+        GAME_CONFIG.comboMaxBonus,
+        (streak - GAME_CONFIG.comboStartStreak + 1) * GAME_CONFIG.comboPointsPerStreak,
+      );
+/** Viento de ronda uniforme en [-máx, +máx]; el máximo crece por ronda hasta windMax. */
+export const windForRound = (round: number, random: RandomFn = Math.random): number => {
+  const max = Math.min(
+    GAME_CONFIG.windMax,
+    GAME_CONFIG.windBaseMax + Math.max(0, round - 1) * GAME_CONFIG.windPerRound,
+  );
+  return (random() * 2 - 1) * max;
+};
 
 export const initialGameState: GameState = {
   status: 'idle',
@@ -131,13 +180,23 @@ export const initialGameState: GameState = {
   escapedInRound: 0,
   shotsInRound: 0,
   practice: false,
+  seed: null,
+  rngState: 0,
+  daily: false,
+  goldenHits: 0,
+  protectedHits: 0,
+  dogHits: 0,
+  perfectRounds: 0,
+  streak: 0,
+  bestStreak: 0,
+  wind: 0,
   nextDuckId: 1,
   nextEffectId: 1,
   nextBulletId: 1,
 };
 
 export type GameAction =
-  | { type: 'START_GAME'; difficulty?: Difficulty; practice?: boolean }
+  | { type: 'START_GAME'; difficulty?: Difficulty; practice?: boolean; seed?: number | null; daily?: boolean }
   | { type: 'RESET' }
   | { type: 'TICK'; deltaTime: number; now: number }
   | {
@@ -156,6 +215,19 @@ function marcarEscapando(duck: Duck): Duck {
   return { ...duck, state: 'escaping' as const, vy: -0.45 };
 }
 
+/** X donde estará un ave que cae cuando llegue a la boca del perro (Y del perro − margen). */
+function interceptX(ave: Duck, dogY: number): number {
+  const objetivoY = dogY - 0.08;
+  const dy = objetivoY - ave.y;
+  if (dy <= 0 || ave.y >= FALLEN_Y) {
+    return Math.max(0.03, Math.min(0.97, ave.x));
+  }
+  // Misma gravedad que updateDuck (vy += 2.4·dt): resolver y(t) = objetivoY.
+  const discriminante = ave.vy * ave.vy + 4 * 1.2 * dy;
+  const t = (-ave.vy + Math.sqrt(Math.max(0, discriminante))) / 2.4;
+  return Math.max(0.03, Math.min(0.97, ave.x + ave.vx * 0.3 * t));
+}
+
 /** Huecos de vuelo simultáneo disponibles en el estado dado. */
 function slotsLibres(ducks: Duck[], round: number): number {
   const activos = ducks.filter((d) => d.state === 'flying' || d.state === 'escaping').length;
@@ -170,23 +242,70 @@ function spawnear(
   difficulty: Difficulty,
   nextDuckId: number,
   now: number,
+  random: RandomFn = Math.random,
 ): { ducks: Duck[]; restantes: number; nextDuckId: number; cazables: number } {
   const resultado = [...ducks];
   let quedan = restantes;
   let siguienteId = nextDuckId;
   let cazables = 0;
   while (quedan > 0 && slotsLibres(resultado, round) > 0) {
+    // Bandada: de vez en cuando entra un grupo en formación (misma especie
+    // cazable y mismo lado, compartiendo rumbo) que cuenta para el total
+    // de la ronda y desborda el límite de simultáneas hasta disolverse.
+    if (quedan >= 3 && random() < GAME_CONFIG.flockChance) {
+      const tamBandada = Math.min(quedan, 3 + (round >= 3 && random() < 0.5 ? 1 : 0));
+      const especieBandada: Species = random() < 0.7 ? 'pato' : 'paloma';
+      const lider = createDuck(siguienteId, now, {
+        round,
+        difficulty,
+        species: especieBandada,
+        golden: especieBandada === 'pato' && random() < goldenChanceFor(difficulty),
+        random,
+      });
+      resultado.push(lider);
+      cazables += 1;
+      siguienteId += 1;
+      quedan -= 1;
+      const dirX = lider.spawnSide === 'right' ? -1 : 1;
+      for (let i = 1; i < tamBandada; i++) {
+        const ave = createDuck(siguienteId, now, {
+          round,
+          difficulty,
+          species: especieBandada,
+          golden: false,
+          random,
+        });
+        const xSeguidor =
+          lider.spawnSide === 'bottom'
+            ? Math.max(0.03, Math.min(0.97, lider.x - dirX * i * 0.08))
+            : lider.x - dirX * i * 0.08;
+        resultado.push({
+          ...ave,
+          x: xSeguidor,
+          y: lider.y + (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.05,
+          vx: lider.vx,
+          vy: lider.vy,
+          targetX: lider.targetX,
+          targetY: lider.targetY,
+        });
+        cazables += 1;
+        siguienteId += 1;
+        quedan -= 1;
+      }
+      break;
+    }
     // Separar el nuevo pato del que ya vuele si aparecen dos a la vez.
     const otro = resultado.find((d) => d.state === 'flying');
     let x: number | undefined;
-    if (otro && Math.random() < 0.7) {
+    if (otro && random() < 0.7) {
       x = otro.x < 0.5 ? Math.min(0.85, otro.x + 0.35) : Math.max(0.15, otro.x - 0.35);
     }
     const ave = createDuck(siguienteId, now, {
       round,
       difficulty,
       x,
-      golden: Math.random() < goldenChanceFor(difficulty),
+      golden: random() < goldenChanceFor(difficulty),
+      random,
     });
     resultado.push(ave);
     if (isHuntableSpecies(ave.species)) {
@@ -211,9 +330,31 @@ function startRound(
   now: number,
   difficulty: Difficulty = 'normal',
   practice = false,
+  extras: {
+    seed?: number | null;
+    rngState?: number;
+    daily?: boolean;
+    goldenHits?: number;
+    protectedHits?: number;
+    dogHits?: number;
+    perfectRounds?: number;
+    streak?: number;
+    bestStreak?: number;
+  } = {},
 ): GameState {
   const ducksInRound = ducksForRound(round);
-  const spawned = spawnear([], ducksInRound, round, difficulty, nextDuckId, now);
+  const seed = extras.seed ?? null;
+  let rngState = normalizeSeed(extras.rngState ?? seed ?? 0);
+  const random: RandomFn =
+    seed === null
+      ? Math.random
+      : () => {
+          const r = siguienteAleatorio(rngState);
+          rngState = r.state;
+          return r.value;
+        };
+  const spawned = spawnear([], ducksInRound, round, difficulty, nextDuckId, now, random);
+  const wind = windForRound(round, random);
   return {
     status: 'playing',
     score,
@@ -225,19 +366,29 @@ function startRound(
     effects: [],
     difficulty,
     dog: null,
-    nextDogAt: nextDogAt(now),
+    nextDogAt: nextDogAt(now, random),
     hits,
     misses,
     roundTimeRemaining: roundTimeForDifficulty(difficulty),
     ducksInRound,
     ducksToSpawnRemaining: spawned.restantes,
-    // Cupo de ronda: 60 % de las abatibles aparecidas (las protegidas no cuentan).
+    // Cupo de ronda: según dificultad (50 % normal / 60 % difícil) de las abatibles aparecidas.
     requiredHits: requiredHitsForRound(spawned.cazables, difficulty),
     huntableInRound: spawned.cazables,
     hitsInRound: 0,
     escapedInRound: 0,
     shotsInRound: 0,
     practice,
+    seed,
+    rngState,
+    daily: extras.daily ?? false,
+    goldenHits: extras.goldenHits ?? 0,
+    protectedHits: extras.protectedHits ?? 0,
+    dogHits: extras.dogHits ?? 0,
+    perfectRounds: extras.perfectRounds ?? 0,
+    streak: extras.streak ?? 0,
+    bestStreak: extras.bestStreak ?? 0,
+    wind,
     nextDuckId: spawned.nextDuckId,
     nextBulletId,
     nextEffectId,
@@ -249,6 +400,18 @@ function startRound(
  * si no, se pierde una vida (y a 0 vidas, game over).
  */
 function evaluateRound(state: GameState, now: number): GameState {
+  const esPerfecta = state.huntableInRound > 0 && state.hitsInRound >= state.huntableInRound;
+  const extras = {
+    seed: state.seed,
+    rngState: state.rngState,
+    daily: state.daily,
+    goldenHits: state.goldenHits,
+    protectedHits: state.protectedHits,
+    dogHits: state.dogHits,
+    perfectRounds: state.perfectRounds,
+    streak: state.streak,
+    bestStreak: state.bestStreak,
+  };
   if (state.practice) {
     // Práctica: nueva oleada de patos en la misma ronda, sin tocar vidas.
     return startRound(
@@ -263,6 +426,7 @@ function evaluateRound(state: GameState, now: number): GameState {
       now,
       state.difficulty,
       true,
+      { ...extras, perfectRounds: extras.perfectRounds + (esPerfecta ? 1 : 0) },
     );
   }
   if (state.hitsInRound >= state.requiredHits) {
@@ -277,6 +441,8 @@ function evaluateRound(state: GameState, now: number): GameState {
       state.nextEffectId,
       now,
       state.difficulty,
+      false,
+      { ...extras, perfectRounds: extras.perfectRounds + (esPerfecta ? 1 : 0) },
     );
   }
   const lives = state.lives - 1;
@@ -304,6 +470,8 @@ function evaluateRound(state: GameState, now: number): GameState {
     state.nextEffectId,
     now,
     state.difficulty,
+    false,
+    extras,
   );
 }
 
@@ -323,6 +491,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         performance.now(),
         action.difficulty ?? 'normal',
         action.practice ?? false,
+        {
+          seed: action.seed ?? null,
+          rngState: action.seed ?? 0,
+          daily: action.daily ?? false,
+        },
       );
 
     case 'RESET':
@@ -337,12 +510,21 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         : Math.max(0, state.roundTimeRemaining - action.deltaTime);
       const tiempoAgotado = !state.practice && roundTimeRemaining <= 0;
       const tiempoVueloMs = flightTimeMsForRound(state.round, state.difficulty);
+      let rngState = state.rngState;
+      const random: RandomFn =
+        state.seed === null
+          ? Math.random
+          : () => {
+              const r = siguienteAleatorio(rngState);
+              rngState = r.state;
+              return r.value;
+            };
 
       // 1) Mover los patos. Los nuevos escapes se marcan tras resolver las
       // balas en vuelo: la última bala aún puede acertar a un pato volando.
       const escapandoAntes = state.ducks.filter((d) => d.state === 'escaping').length;
       let ducks = state.ducks
-        .map((duck) => updateDuck(duck, action.deltaTime))
+        .map((duck) => updateDuck(duck, action.deltaTime, random, state.wind))
         .filter((duck): duck is Duck => duck !== null);
       const escapadosAhora = Math.max(
         0,
@@ -360,6 +542,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       let hitsInRoundDelta = 0;
       let missesDelta = 0;
       let scoreDelta = 0;
+      let goldenHitsDelta = 0;
+      let protectedHitsDelta = 0;
+      let dogHitsDelta = 0;
+      let streak = state.streak;
+      let bestStreak = state.bestStreak;
       for (const bullet of state.bullets) {
         if (!bullet.alive) {
           continue;
@@ -391,6 +578,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
               nextEffectId += 1;
               scoreDelta -= DOG_PENALTY;
               missesDelta += 1;
+              dogHitsDelta += 1;
+              streak = 0;
               consumida = true;
             }
           }
@@ -408,6 +597,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
             const abatido = ducks.find((d) => d.id === impacto.duckId);
             if (abatido) {
               const bonus = bullet.firstOfRound ? GAME_CONFIG.firstShotBonus : 0;
+              streak += 1;
+              bestStreak = Math.max(bestStreak, streak);
+              const comboBonus = comboBonusForStreak(streak);
+              const puntos = abatido.scoreValue + bonus + comboBonus;
               ducks = ducks.map((d) =>
                 d.id === abatido.id ? { ...d, state: 'hit' as const, vx: d.vx * 0.2, vy: 0.05 } : d,
               );
@@ -417,15 +610,26 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
                   id: nextEffectId,
                   x: abatido.x,
                   y: abatido.y,
-                  score: abatido.scoreValue + bonus,
+                  score: puntos,
                   bornAt: action.now,
                   lifeMs: HIT_EFFECT_LIFE_MS,
+                  ...(comboBonus > 0 ? { combo: streak } : {}),
                 },
               ];
               nextEffectId += 1;
               hitsDelta += 1;
               hitsInRoundDelta += 1;
-              scoreDelta += abatido.scoreValue + bonus;
+              if (abatido.golden) {
+                goldenHitsDelta += 1;
+              }
+              scoreDelta += puntos;
+              // El perro recoge SIEMPRE el ave abatida: sale a por ella (o se
+              // encola tras las que ya esté recogiendo).
+              if (!dogTrasBalas) {
+                dogTrasBalas = createRetrievingDog(abatido.x, action.now, abatido.id);
+              } else {
+                dogTrasBalas = enqueueRetrieval(dogTrasBalas, abatido.id, action.now);
+              }
               consumida = true;
             }
           }
@@ -455,6 +659,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
                 nextEffectId += 1;
                 scoreDelta -= getProtectedPenalty();
                 missesDelta += 1;
+                protectedHitsDelta += 1;
+                streak = 0;
                 consumida = true;
               }
             }
@@ -466,6 +672,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         }
         if (!movida.alive) {
           missesDelta += 1;
+          streak = 0;
           continue;
         }
         bullets.push(movida);
@@ -496,6 +703,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           state.difficulty,
           nextDuckId,
           action.now,
+          random,
         );
         ducks.length = 0;
         ducks.push(...spawned.ducks);
@@ -505,12 +713,127 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       }
 
       // Perro risueño (Fase 9): aparece de vez en cuando y cruza el suelo.
-      let dog = dogTrasBalas ? updateDog(dogTrasBalas, action.deltaTime, action.now) : null;
+      // Recogida: TODA ave abatida en el suelo queda registrada; si no hay
+      // perro (o pasea), uno sale/esprinta a por ella. El perro persigue el
+      // punto de interceptación, atrapa lo que caiga en su boca y se lo
+      // lleva fuera de pantalla (sin clampar el ave a los bordes).
+      const caidas = ducks.filter((d) => d.state === 'hit' && isHuntableSpecies(d.species));
+      let dogProvisional = dogTrasBalas;
+      if (caidas.length > 0 && (dogProvisional === null || dogProvisional.state === 'walking')) {
+        const objetivoRecogida = caidas.reduce((m, d) => (d.y > m.y ? d : m), caidas[0]);
+        dogProvisional =
+          dogProvisional === null
+            ? createRetrievingDog(objetivoRecogida.x, action.now, objetivoRecogida.id)
+            : enqueueRetrieval(dogProvisional, objetivoRecogida.id, action.now);
+      }
+      if (dogProvisional?.state === 'retrieving') {
+        // Auto-encola cualquier ave abatida en el suelo que falte por recoger.
+        for (const aveCaida of caidas) {
+          dogProvisional = enqueueRetrieval(dogProvisional, aveCaida.id, action.now);
+        }
+      }
+      let objetivoX: number | null = null;
+      if (dogProvisional?.state === 'retrieving' && !dogProvisional.hasCaught) {
+        const llevadas = dogProvisional.carriedIds ?? [];
+        const objetivoActual =
+          caidas.find((d) => d.id === dogProvisional?.carryingId) ??
+          caidas.find((d) => !llevadas.includes(d.id));
+        if (objetivoActual && dogProvisional && objetivoActual.id !== dogProvisional.carryingId) {
+          dogProvisional = {
+            ...dogProvisional,
+            carryingId: objetivoActual.id,
+            queueIds: (dogProvisional.queueIds ?? []).filter((id) => id !== objetivoActual.id),
+          };
+        }
+        if (objetivoActual && dogProvisional) {
+          objetivoX = interceptX(objetivoActual, dogProvisional.y);
+        }
+      }
+      let dog = dogProvisional
+        ? updateDog(dogProvisional, action.deltaTime, action.now, objetivoX)
+        : null;
+      if (dog?.state === 'retrieving') {
+        const perro = dog;
+        if (!perro.hasCaught) {
+          // Atrapa todo lo que caiga en su boca (pueden ser varias a la vez).
+          const enBoca = ducks.filter(
+            (d) =>
+              d.state === 'hit' &&
+              isHuntableSpecies(d.species) &&
+              d.y >= perro.y - 0.18 &&
+              d.y <= perro.y + 0.06 &&
+              Math.abs(d.x - perro.x) <= 0.15,
+          );
+          if (enBoca.length > 0) {
+            const ids = enBoca.map((d) => d.id);
+            const carriedIds = [
+              ...(perro.carriedIds ?? []),
+              ...ids.filter((id) => !(perro.carriedIds ?? []).includes(id)),
+            ];
+            dog = {
+              ...perro,
+              hasCaught: true,
+              stateSince: action.now,
+              carriedIds,
+              carryingId: ids.includes(perro.carryingId ?? -1)
+                ? perro.carryingId
+                : carriedIds[carriedIds.length - 1],
+              queueIds: (perro.queueIds ?? []).filter((id) => !carriedIds.includes(id)),
+            };
+            ducks = ducks.map((d) =>
+              ids.includes(d.id) ? { ...d, state: 'carried' as const } : d,
+            );
+          }
+        }
+        // Toda ave atrapada sigue en la boca en CADA tick: enseñándola
+        // (hasCaught) y también corriendo a por la siguiente de la cola.
+        const perroActual = dog;
+        if (
+          perroActual &&
+          (perroActual.hasCaught ||
+            (perroActual.carriedIds?.length ?? 0) > 0 ||
+            ducks.some((d) => d.state === 'carried'))
+        ) {
+          const direccion = perroActual.facing ?? (perroActual.vx < 0 ? -1 : 1);
+          const orden = [
+            ...(perroActual.carriedIds ?? []),
+            ...ducks
+              .filter(
+                (d) => d.state === 'carried' && !(perroActual.carriedIds ?? []).includes(d.id),
+              )
+              .map((d) => d.id),
+          ];
+          ducks = ducks.map((d) => {
+            if (d.state !== 'carried') {
+              return d;
+            }
+            const i = Math.max(0, orden.indexOf(d.id));
+            // Todas agarradas en el MISMO punto de la boca, superpuestas (con
+            // un minidesplazamiento cíclico para que se distingan los bordes).
+            // El ancla es el hocico: alto en la pose de trote orgulloso
+            // (hasCaught) y más bajo/adelantado rastreando la siguiente ave.
+            const faseApilado = i % 3;
+            const bocaX = perroActual.hasCaught ? 0.08 : 0.095;
+            const bocaY = perroActual.hasCaught ? 0.185 : 0.15;
+            return {
+              ...d,
+              // Sin clampar a [0,1]: el ave sale de pantalla con el perro.
+              x: perroActual.x + direccion * (bocaX + (faseApilado - 1) * 0.005),
+              y: perroActual.y - bocaY - faseApilado * 0.006,
+              vx: direccion * 0.2,
+              vy: 0,
+            };
+          });
+        }
+      }
+      if (!dog) {
+        ducks = ducks.filter((d) => d.state !== 'carried');
+      }
       let proximoPerro = state.nextDogAt;
       if (!dog && state.dog) {
-        proximoPerro = nextDogAt(action.now);
+        proximoPerro = nextDogAt(action.now, random);
       } else if (!dog && action.now >= proximoPerro && !tiempoAgotado) {
-        dog = createDog(action.now);
+        dog = createDog(action.now, random);
       }
 
       const siguiente: GameState = {
@@ -530,6 +853,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         hits: state.hits + hitsDelta,
         hitsInRound: state.hitsInRound + hitsInRoundDelta,
         misses: state.misses + missesDelta,
+        goldenHits: state.goldenHits + goldenHitsDelta,
+        protectedHits: state.protectedHits + protectedHitsDelta,
+        dogHits: state.dogHits + dogHitsDelta,
+        streak,
+        bestStreak,
+        rngState,
         effects,
         nextEffectId,
       };
@@ -561,8 +890,26 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         firstOfRound: state.shotsInRound === 0,
         muzzle: action.muzzle,
       });
+      // Esquiva: las aves evasivas cercanas al tiro salen en dash alejándose
+      // de la mira (con cooldown: no re-esquivan mientras dura el dash).
+      const ducks = state.ducks.map((duck) => {
+        if (!duck.evasive || duck.state !== 'flying' || (duck.dash ?? 0) > 0) {
+          return duck;
+        }
+        const dx = duck.x - action.aim.x;
+        const dy = duck.y - action.aim.y;
+        if (Math.hypot(dx, dy * 1.5) > 0.22) {
+          return duck;
+        }
+        const len = Math.hypot(dx, dy);
+        const ux = len > 0.001 ? dx / len : 0;
+        const uy = len > 0.001 ? dy / len : -1;
+        const rapidez = Math.max(duck.speed, 0.15) * 1.8;
+        return { ...duck, dash: 0.4, vx: ux * rapidez, vy: uy * rapidez };
+      });
       return {
         ...state,
+        ducks,
         ammoPerRound: state.ammoPerRound - 1,
         bullets: [...state.bullets, bullet],
         nextBulletId: state.nextBulletId + 1,

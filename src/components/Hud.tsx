@@ -31,6 +31,9 @@ export const Hud = memo(function Hud({ hud }: HudProps) {
   const balasVisibles = Math.min(hud.municion, MAX_BULLETS_SHOWN);
   const balasOcultas = hud.municion - balasVisibles;
   const corazones = Array.from({ length: MAX_LIVES }, (_, i) => i < hud.vidas);
+  const magnitudViento = Math.abs(hud.viento);
+  const nivelViento = magnitudViento < 0.04 ? 0 : magnitudViento < 0.09 ? 1 : magnitudViento < 0.14 ? 2 : 3;
+  const flechaViento = hud.viento > 0 ? '→' : '←';
 
   return (
     <header className="font-pixel pointer-events-none absolute inset-0 z-10 text-white">
@@ -55,6 +58,15 @@ export const Hud = memo(function Hud({ hud }: HudProps) {
           {balasOcultas > 0 && <span className="text-sm font-bold">+{balasOcultas}</span>}
           <span className="ml-1 text-sm font-bold tabular-nums">×{hud.municion}</span>
         </div>
+        {hud.racha >= 2 && (
+          <p
+            role="status"
+            aria-label={`Racha de ${hud.racha} aciertos seguidos${hud.racha >= 3 ? ' con bonus de combo' : ''}`}
+            className="mt-2 inline-block rounded-full bg-orange-500/90 px-3 py-1 text-sm font-black text-white shadow-lg backdrop-blur-sm"
+          >
+            🔥 RACHA ×{hud.racha}
+          </p>
+        )}
       </div>
 
       {/* Ronda (arriba centro) + patos y tiempo restantes. */}
@@ -72,6 +84,14 @@ export const Hud = memo(function Hud({ hud }: HudProps) {
           🦆 ×{hud.patosRestantes} ·{' '}
           {hud.sinTiempo ? '∞' : `${Math.max(0, Math.ceil(hud.tiempoRestante))}s`}
         </p>
+        {nivelViento > 0 && (
+          <p
+            className="mt-2 ml-2 inline-block rounded-full bg-sky-700/80 px-3 py-1 text-sm font-bold text-white shadow-lg backdrop-blur-sm"
+            aria-label={`Viento hacia la ${hud.viento > 0 ? 'derecha' : 'izquierda'}, fuerza ${nivelViento} de 3`}
+          >
+            🌬️ {flechaViento.repeat(nivelViento)}
+          </p>
+        )}
       </div>
 
       {/* Vidas (arriba derecha). */}

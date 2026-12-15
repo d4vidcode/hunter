@@ -1,5 +1,14 @@
 import { useEffect } from 'react';
 import { SPECIES_NAMES, SPECIES_RULES, type Species } from '../game/config';
+import {
+  DOG_SKIN_IDS,
+  DOG_SKINS,
+  RETICLE_SKIN_IDS,
+  RETICLE_SKINS,
+  isDogSkinUnlocked,
+  type DogSkinId,
+  type ReticleSkinId,
+} from '../game/skins';
 import type { AppSettings } from '../settings';
 
 interface SettingsPanelProps {
@@ -8,6 +17,8 @@ interface SettingsPanelProps {
   onClose: () => void;
   /** Recalibra el gesto (solo con la cámara activa; se omite en la pantalla de inicio). */
   onRecalibrate?: () => void;
+  /** Ids de logros desbloqueados (abren las skins del perro). */
+  unlockedAchievements?: readonly string[];
 }
 
 const FOCO =
@@ -20,7 +31,14 @@ const ESPECIES = Object.keys(SPECIES_RULES) as Species[];
  * acierto (radio de colisión), volumen/mute y modo zurdo. Todo se persiste
  * en localStorage al cambiar.
  */
-export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: SettingsPanelProps) {
+export function SettingsPanel({
+  settings,
+  onChange,
+  onClose,
+  onRecalibrate,
+  unlockedAchievements = [],
+}: SettingsPanelProps) {
+  const desbloqueados = new Set(unlockedAchievements);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -148,6 +166,54 @@ export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: Se
           <p className="-mt-3 text-xs text-white/60">
             Invierte el espejado del apuntado para jugar con la mano izquierda.
           </p>
+
+          <div>
+            <h3 className="font-black tracking-wide">APARIENCIA</h3>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="ajuste-mira" className="font-bold">
+                  Mira
+                </label>
+                <select
+                  id="ajuste-mira"
+                  value={settings.reticleSkin}
+                  onChange={(e) => onChange({ reticleSkin: e.target.value as ReticleSkinId })}
+                  className="mt-1 w-full cursor-pointer rounded-lg bg-black/50 px-3 py-2 text-white ring-1 ring-white/30"
+                >
+                  {RETICLE_SKIN_IDS.map((id) => (
+                    <option key={id} value={id}>
+                      {RETICLE_SKINS[id].name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ajuste-perro" className="font-bold">
+                  Perro
+                </label>
+                <select
+                  id="ajuste-perro"
+                  value={settings.dogSkin}
+                  onChange={(e) => onChange({ dogSkin: e.target.value as DogSkinId })}
+                  className="mt-1 w-full cursor-pointer rounded-lg bg-black/50 px-3 py-2 text-white ring-1 ring-white/30"
+                >
+                  {DOG_SKIN_IDS.map((id) => {
+                    const bloqueada = !isDogSkinUnlocked(id, desbloqueados);
+                    return (
+                      <option key={id} value={id} disabled={bloqueada}>
+                        {DOG_SKINS[id].name}
+                        {bloqueada ? ` 🔒 ${DOG_SKINS[id].requirementLabel}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-white/60">
+              Las skins del perro se desbloquean consiguiendo logros (cazar 10 aves, una ronda
+              perfecta, un ave dorada…).
+            </p>
+          </div>
 
           <div>
             <h3 className="font-black tracking-wide">FRECUENCIA DE AVES</h3>

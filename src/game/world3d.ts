@@ -172,11 +172,13 @@ export function duckSphere(duck: Duck3D): Sphere3D {
 /**
  * Factor de escala visual de un objeto a profundidad z respecto a la
  * profundidad de referencia (Z=10): lo cercano se ve grande, lo lejano chico.
+ * Capado a [0,62, 1,18] para que ninguna ave crezca desproporcionada al
+ * acercarse ni se encoja en exceso al alejarse.
  */
 export const DUCK_REFERENCE_Z = 10;
 export function scaleAtZ(z: number): number {
   const factor = (DUCK_REFERENCE_Z - WORLD.cameraZ) / profundidad(z);
-  return Math.min(1.45, Math.max(0.5, factor));
+  return Math.min(1.18, Math.max(0.62, factor));
 }
 
 /**

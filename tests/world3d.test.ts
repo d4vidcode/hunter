@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createDuck, duck3DOf, updateDuck, type Duck } from '../src/game/duck.ts';
+import { musicParamsForRound } from '../src/game/sound.ts';
+import {
+  createRetrievingDog,
+  enqueueRetrieval,
+  updateDog,
+  DOG_RETRIEVE_QUEUE_SHOW_MS,
+  DOG_RETRIEVE_SHOW_MS,
+} from '../src/game/dog.ts';
 import {
   DIFFICULTY_CONFIG,
+  evasiveChanceFor,
   GAME_CONFIG,
   getProtectedPenalty,
   isHuntableSpecies,
@@ -16,7 +25,9 @@ import {
 } from '../src/game/config.ts';
 import {
   ammoForRound,
+  comboBonusForStreak,
   ducksForRound,
+  windForRound,
   ESCAPED_SCORE_PENALTY,
   gameReducer,
   goldenChanceFor,
@@ -37,6 +48,7 @@ import {
   pointAtZOnRay,
   project,
   rayFromScreen,
+  scaleAtZ,
   screenToWorldAtZ,
   setDuckRadiusScale,
   WORLD,
@@ -419,16 +431,35 @@ describe('reglas Fase 6B: config centralizada', () => {
     assert.equal(ducksForRound(20, 'hard'), 10);
   });
 
-  it('umbral del 60 % y munición por pato según dificultad', () => {
+  it('cupo y munición por dificultad: normal suave (50 %, 4 balas/ave)', () => {
     assert.equal(requiredHitsForRound(5), 3);
-    assert.equal(requiredHitsForRound(10), 6);
+    assert.equal(requiredHitsForRound(10), 5);
     assert.equal(requiredHitsForRound(6, 'hard'), 4);
-    assert.equal(ammoForRound(5), 15);
+    assert.equal(ammoForRound(5), 20);
     assert.equal(ammoForRound(5, 'hard'), 10);
     assert.equal(GAME_CONFIG.escapedPenalty, 0);
     assert.equal(ESCAPED_SCORE_PENALTY, 0);
     assert.equal(GAME_CONFIG.pointsPerDuck, 100);
     assert.equal(GAME_CONFIG.firstShotBonus, 50);
+  });
+
+  it('la perspectiva no deforma las proporciones: escala capada [0,62, 1,18]', () => {
+    assert.ok(scaleAtZ(5) <= 1.18, `cerca no crece de más (${scaleAtZ(5)})`);
+    assert.ok(scaleAtZ(3) <= 1.18);
+    assert.ok(scaleAtZ(20) >= 0.62, `lejos no se encoge de más (${scaleAtZ(20)})`);
+    assert.ok(Math.abs(scaleAtZ(10) - 1) < 1e-9, 'en la referencia Z=10, escala 1');
+  });
+
+  it('la música sube de tempo y capas con la ronda (dificultad sonora)', () => {
+    const r1 = musicParamsForRound(1);
+    const r3 = musicParamsForRound(3);
+    const r6 = musicParamsForRound(6);
+    const r30 = musicParamsForRound(30);
+    assert.ok(r3.bpm > r1.bpm, `bpm ${r1.bpm} → ${r3.bpm}`);
+    assert.ok(r6.nivel > r1.nivel && r30.nivel > r6.nivel, 'más capas al avanzar');
+    assert.ok(r30.bpm <= 168, 'tempo capado');
+    assert.ok(r30.nivel <= 4, 'capas capadas');
+    assert.deepEqual(musicParamsForRound(0), musicParamsForRound(1), 'ronda 0 tratada como 1');
   });
 
   it('la velocidad del pato nunca supera el tope de la dificultad', () => {
@@ -654,6 +685,183 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
     assert.equal(cuervo.state, 'escaping');
     assert.ok(actual.effects.some((e) => e.score === -GAME_CONFIG.protectedPenalty));
   });
+
+  it('el perro recoge el ave abatida: la atrapa al caer, la muestra y se la lleva', () => {
+    const base = 1000;
+    const esperando = createRetrievingDog(0.5, base, 7);
+    assert.equal(esperando.state, 'retrieving');
+    assert.equal(esperando.hasCaught, false);
+    const sigue = updateDog(esperando, 1 / 60, base + 16);
+    assert.ok(sigue !== null);
+    assert.equal(sigue.x, 0.5);
+    assert.equal(sigue.hasCaught, false);
+
+    const atrapada = { ...esperando, hasCaught: true, stateSince: base };
+    const mostrando = updateDog(atrapada, 1 / 60, base + DOG_RETRIEVE_SHOW_MS - 1);
+    assert.ok(mostrando !== null);
+    assert.equal(mostrando.vx, 0);
+
+    const saliendo = updateDog(atrapada, 1 / 60, base + DOG_RETRIEVE_SHOW_MS + 1);
+    assert.ok(saliendo !== null);
+    assert.notEqual(saliendo.vx, 0);
+
+    let perro = saliendo;
+    let now = base + DOG_RETRIEVE_SHOW_MS + 17;
+    for (let i = 0; i < 400 && perro; i++) {
+      perro = updateDog(perro, 0.05, (now += 50));
+    }
+    assert.equal(perro, null, 'sale de pantalla llevándose el ave');
+  });
+
+  it('integración: el ave abatida cae en la boca del perro y desaparece con él', () => {
+    const { estado, base } = estadoConPatoFijo();
+    const ave = estado.ducks[0];
+    const conPerro: GameState = {
+      ...estado,
+      dog: createRetrievingDog(ave.x, base, ave.id),
+      ducksToSpawnRemaining: 4,
+    };
+    const disparado = gameReducer(conPerro, { type: 'SHOOT', aim: { x: 0.5, y: 0.35 }, now: base });
+    const cazada = avanzarHasta(disparado, base, (e) => e.dog?.hasCaught === true);
+    assert.equal(cazada.dog?.state, 'retrieving');
+    const llevada = cazada.ducks.find((d) => d.id === ave.id);
+    assert.ok(llevada, 'el ave sigue en escena, llevada');
+    assert.equal(llevada.state, 'carried');
+    assert.ok(Math.abs(llevada.x - (cazada.dog?.x ?? 0)) < 0.12);
+
+    const ido = avanzarHasta(
+      cazada,
+      base + 5000,
+      (e) => e.dog === null && !e.ducks.some((d) => d.state === 'carried'),
+    );
+    assert.equal(ido.dog, null);
+    assert.ok(!ido.ducks.some((d) => d.state === 'carried'));
+  });
+
+  it('toda ave abatida hace salir al perro a recogerla (sin azar)', () => {
+    const { estado, base } = estadoConPatoFijo();
+    const ave = estado.ducks[0];
+    const disparado = gameReducer(estado, {
+      type: 'SHOOT',
+      aim: { x: 0.5, y: 0.35 },
+      now: base,
+    });
+    const conPerro = avanzarHasta(disparado, base, (e) => e.hits === 1);
+    assert.equal(conPerro.hits, 1);
+    assert.equal(conPerro.dog?.state, 'retrieving');
+    assert.equal(conPerro.dog?.carryingId, ave.id);
+  });
+
+  it('el perro esprinta hacia el ave con aceleración y frena al llegar', () => {
+    let perro = createRetrievingDog(0.2, 0, 7);
+    let now = 0;
+    let velocidadMaxima = 0;
+    for (let i = 0; i < 90; i++) {
+      const siguiente = updateDog(perro, 1 / 60, (now += 16), 0.8);
+      assert.ok(siguiente !== null);
+      perro = siguiente;
+      velocidadMaxima = Math.max(velocidadMaxima, perro.vx);
+    }
+    assert.ok(velocidadMaxima > 0.4, 'alcanza velocidad de sprint');
+    assert.ok(Math.abs(perro.x - 0.8) < 0.05, `llega al objetivo (x=${perro.x})`);
+    assert.ok(Math.abs(perro.vx) < 0.2, 'frena al plantarse');
+    assert.equal(perro.facing, 1);
+  });
+
+  it('con aves en cola, tras enseñar la primera va a por la siguiente', () => {
+    const base = 1000;
+    let perro = createRetrievingDog(0.5, base, 7);
+    perro = enqueueRetrieval(perro, 9, base);
+    assert.deepEqual(perro.queueIds, [9]);
+    perro = enqueueRetrieval(perro, 9, base);
+    assert.deepEqual(perro.queueIds, [9], 'sin duplicados');
+    const atrapada = { ...perro, hasCaught: true, stateSince: base, carriedIds: [7] };
+    const siguiente = updateDog(atrapada, 1 / 60, base + DOG_RETRIEVE_QUEUE_SHOW_MS + 1);
+    assert.ok(siguiente !== null);
+    assert.equal(siguiente.hasCaught, false);
+    assert.equal(siguiente.carryingId, 9);
+    assert.deepEqual(siguiente.carriedIds, [7], 'la primera sigue en la boca');
+  });
+
+  it('recoge TODAS las aves caídas y se las lleva fuera de pantalla con él', () => {
+    const { estado, base } = estadoConPatoFijo();
+    const ave = estado.ducks[0];
+    const primera: Duck = {
+      ...ave,
+      x: 0.3,
+      y: 0.9,
+      vx: 0,
+      vy: 0,
+      state: 'hit',
+    };
+    const segunda: Duck = { ...ave, id: ave.id + 100, x: 0.7, state: 'hit' };
+    const conPerro: GameState = {
+      ...estado,
+      ducks: [primera, segunda],
+      huntableInRound: 2,
+      dog: createRetrievingDog(0.3, base, primera.id),
+    };
+    let actual = conPerro;
+    let vioAmbasLlevadas = false;
+    let vioAveFueraConPerro = false;
+    let vioPrimeraEnBocaYendoPorSegunda = false;
+    let vioAvesSuperpuestasEnBoca = false;
+    for (let i = 1; i <= 600; i++) {
+      actual = gameReducer(actual, {
+        type: 'TICK',
+        deltaTime: 1 / 60,
+        now: base + (i * 1000) / 60,
+      });
+      const llevadas = actual.ducks.filter((d) => d.state === 'carried').map((d) => d.id);
+      if (llevadas.includes(primera.id) && llevadas.includes(segunda.id)) {
+        vioAmbasLlevadas = true;
+        const ave1 = actual.ducks.find((d) => d.id === primera.id);
+        const ave2 = actual.ducks.find((d) => d.id === segunda.id);
+        if (ave1 && ave2 && Math.abs(ave1.x - ave2.x) < 0.02 && Math.abs(ave1.y - ave2.y) < 0.02) {
+          vioAvesSuperpuestasEnBoca = true;
+        }
+      }
+      if (
+        actual.dog?.state === 'retrieving' &&
+        !actual.dog.hasCaught &&
+        (actual.dog.carriedIds ?? []).includes(primera.id) &&
+        actual.dog.x > 0.42
+      ) {
+        const avePrimera = actual.ducks.find((d) => d.id === primera.id);
+        if (avePrimera?.state === 'carried' && Math.abs(avePrimera.x - actual.dog.x) < 0.12) {
+          vioPrimeraEnBocaYendoPorSegunda = true;
+        }
+      }
+      if (actual.dog !== null && actual.ducks.some((d) => d.state === 'carried' && d.x > 1)) {
+        vioAveFueraConPerro = true;
+      }
+      if (
+        actual.dog === null &&
+        !actual.ducks.some((d) => d.id === primera.id || d.id === segunda.id)
+      ) {
+        break;
+      }
+    }
+    assert.ok(vioAmbasLlevadas, 'llevó las dos aves en la boca');
+    assert.ok(
+      vioAvesSuperpuestasEnBoca,
+      'las aves van superpuestas en el mismo punto de la boca, sin acumularse',
+    );
+    assert.ok(
+      vioPrimeraEnBocaYendoPorSegunda,
+      'la primera ave siguió en su boca mientras corría a por la segunda',
+    );
+    assert.ok(
+      vioAveFueraConPerro,
+      'el ave salió de pantalla con el perro (sin quedarse en el borde)',
+    );
+    assert.ok(
+      !actual.ducks.some(
+        (d) => d.state === 'carried' || d.id === primera.id || d.id === segunda.id,
+      ),
+      'ninguna ave muerta se queda en pantalla',
+    );
+  });
 });
 
 describe('modo práctica y radio de colisión (Fase 6C)', () => {
@@ -697,5 +905,149 @@ describe('modo práctica y radio de colisión (Fase 6C)', () => {
     } finally {
       setDuckRadiusScale(1);
     }
+  });
+});
+
+describe('gameplay: combos, viento, bandadas y evasivas', () => {
+  it('comboBonusForStreak: 0 hasta la 3ª, +25 por acierto hasta 100', () => {
+    assert.equal(comboBonusForStreak(0), 0);
+    assert.equal(comboBonusForStreak(2), 0);
+    assert.equal(comboBonusForStreak(3), 25);
+    assert.equal(comboBonusForStreak(4), 50);
+    assert.equal(comboBonusForStreak(5), 75);
+    assert.equal(comboBonusForStreak(6), 100);
+    assert.equal(comboBonusForStreak(20), 100);
+  });
+
+  it('windForRound crece por ronda hasta el tope y respeta el signo del azar', () => {
+    assert.equal(windForRound(1, () => 1), GAME_CONFIG.windBaseMax);
+    assert.equal(windForRound(1, () => 0), -GAME_CONFIG.windBaseMax);
+    assert.equal(windForRound(50, () => 1), GAME_CONFIG.windMax);
+    assert.ok(Math.abs(windForRound(3, () => 0.25)) <= GAME_CONFIG.windMax);
+  });
+
+  it('updateDuck deriva con el viento aunque el ave esté quieta', () => {
+    const fija = {
+      ...createDuck(1, 0, { species: 'pato', random: () => 0.5 }),
+      x: 0.5,
+      y: 0.3,
+      vx: 0,
+      vy: 0,
+      speed: 0,
+      speedWorld: 0,
+      targetX: 0.9,
+      targetY: 0.3,
+      evasive: false,
+      dash: 0,
+    };
+    const arrastrada = updateDuck(fija, 1, () => 0.5, 0.2);
+    assert.ok(arrastrada);
+    assert.ok(Math.abs(arrastrada.x - 0.7) < 1e-9);
+    assert.equal(arrastrada.y, 0.3);
+  });
+
+  it('evasiveChanceFor: la paloma es más evasiva que el pato y el cóndor casi nada', () => {
+    assert.ok(evasiveChanceFor(5, 'paloma') > evasiveChanceFor(5, 'pato'));
+    assert.ok(evasiveChanceFor(5, 'condor') < evasiveChanceFor(5, 'pato'));
+    assert.ok(evasiveChanceFor(10, 'pato') > evasiveChanceFor(1, 'pato'));
+    assert.equal(createDuck(1, 0, { species: 'paloma', round: 5, random: () => 0 }).evasive, true);
+    assert.equal(
+      createDuck(1, 0, { species: 'paloma', round: 5, random: () => 0.999 }).evasive,
+      false,
+    );
+  });
+
+  it('disparar cerca de una evasiva le hace esquivar (dash) alejándose', () => {
+    const base = gameReducer(initialGameState, { type: 'START_GAME', difficulty: 'normal' });
+    const evasiva = {
+      ...createDuck(700, 0, { species: 'paloma', random: () => 0.5 }),
+      x: 0.5,
+      y: 0.3,
+      vx: 0,
+      vy: 0,
+      evasive: true,
+      dash: 0,
+    };
+    const estado: GameState = { ...base, ducks: [evasiva], ammoPerRound: 10 };
+    const tras = gameReducer(estado, {
+      type: 'SHOOT',
+      aim: { x: 0.52, y: 0.3 },
+      muzzle: { x: 0.52, y: 0.3 },
+      now: 1000,
+    });
+    assert.equal(tras.ducks[0].dash, 0.4);
+    assert.ok(tras.ducks[0].vx < 0, 'huye hacia la izquierda, lejos de la mira');
+  });
+
+  it('la racha sube con aciertos seguidos, suma bonus desde la 3ª y se rompe al fallar', () => {
+    let estado = gameReducer(initialGameState, { type: 'START_GAME', difficulty: 'normal' });
+    let now = 1000;
+    const aveFija = (id: number): Duck => ({
+      ...createDuck(id, 0, { species: 'pato', random: () => 0.5 }),
+      x: 0.5,
+      y: 0.3,
+      z: 10,
+      vx: 0,
+      vy: 0,
+      speed: 0,
+      speedWorld: 0,
+      state: 'flying',
+      evasive: false,
+      dash: 0,
+      spawnTime: 0,
+      targetX: 0.5,
+      targetY: 0.3,
+      wobblePhase: 0,
+    });
+    const dispararYEsperar = (aim: { x: number; y: number }, hasta: (s: GameState) => boolean) => {
+      estado = gameReducer(estado, { type: 'SHOOT', aim, muzzle: aim, now });
+      for (let i = 0; i < 160 && !hasta(estado); i++) {
+        now += 20;
+        estado = gameReducer(estado, { type: 'TICK', deltaTime: 0.02, now });
+      }
+    };
+    for (let id = 901; id <= 903; id++) {
+      estado = {
+        ...estado,
+        ducks: [aveFija(id)],
+        dog: null,
+        nextDogAt: Number.MAX_SAFE_INTEGER,
+        ducksToSpawnRemaining: 0,
+        ammoPerRound: 20,
+        requiredHits: 99,
+        huntableInRound: 99,
+        roundTimeRemaining: 35,
+      };
+      const puntosAntes = estado.score;
+      dispararYEsperar({ x: 0.5, y: 0.3 }, (s) => s.score > puntosAntes);
+      assert.ok(estado.score > puntosAntes, 'el disparo fijo acierta');
+    }
+    assert.equal(estado.streak, 3);
+    assert.equal(estado.bestStreak, 3);
+    // 100+50 (primero de ronda) + 100 + 100+25 (combo de la 3ª).
+    assert.equal(estado.score, 375);
+    dispararYEsperar({ x: 0.02, y: 0.05 }, (s) => s.bullets.length === 0 && s.streak === 0);
+    assert.equal(estado.streak, 0);
+    assert.equal(estado.bestStreak, 3);
+  });
+
+  it('bandadas: alguna semilla spawnea un grupo de ≥3 de la misma especie y lado', () => {
+    let bandada: GameState | null = null;
+    for (let seed = 1; seed <= 300 && !bandada; seed++) {
+      const estado = gameReducer(initialGameState, {
+        type: 'START_GAME',
+        difficulty: 'normal',
+        seed,
+      });
+      const aves = estado.ducks;
+      if (
+        aves.length >= 3 &&
+        aves.every((d) => d.species === aves[0].species && d.spawnSide === aves[0].spawnSide)
+      ) {
+        bandada = estado;
+      }
+    }
+    assert.ok(bandada, 'se encontró una bandada entre las semillas probadas');
+    assert.ok(isHuntableSpecies(bandada.ducks[0].species), 'la bandada es cazable (no protegida)');
   });
 });

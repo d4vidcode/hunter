@@ -1,5 +1,5 @@
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HudState, RoundBanner } from '../types';
 import { GestureDiagram } from './GestureDiagram';
 import { Hud } from './Hud';
@@ -7,6 +7,7 @@ import type { Duck } from '../game/duck';
 import type { Dog } from '../game/dog';
 import type { HitEffect } from '../game/gameState';
 import type { Bullet } from '../game/projectiles';
+import { RETICLE_SKINS, type DogSkinId, type ReticleSkinId } from '../game/skins';
 import {
   drawBullets,
   drawDog,
@@ -14,6 +15,7 @@ import {
   drawForegroundGrass,
   drawHitEffects,
   drawScene3D,
+  drawWind,
   drawWorldDebug,
 } from '../game/render';
 import type { AimPoint, FingerExtensions, RecoilSignal, Velocity } from '../vision/pistolDetector';
@@ -107,6 +109,18 @@ interface GameStageProps {
   onOpenSettings?: () => void;
   /** true en modo práctica: muestra la insignia «sin rondas». */
   practice?: boolean;
+  /** Skin cosmética de la mira (por defecto, la clásica). */
+  reticleSkin?: ReticleSkinId;
+  /** Skin cosmética del perro ya desbloqueada y efectiva (por defecto, cobrizo). */
+  dogSkin?: DogSkinId;
+  /** Modo puntero sin cámara: mira y disparo con ratón/táctil sobre el canvas. */
+  pointerMode?: boolean;
+  /** Disparo con puntero en coordenadas normalizadas de pantalla [0,1]. */
+  onPointerShoot?: (aim: { x: number; y: number }) => void;
+  /** true si el panel de ajustes está abierto: bloquea el disparo con puntero. */
+  settingsOpen?: boolean;
+  /** Viento de la ronda (deriva horizontal/s): dibuja sus rachas en el cielo. */
+  wind?: number;
 }
 
 /**
@@ -150,24 +164,84 @@ export function GameStage({
   onToggleMute,
   onOpenSettings,
   practice,
+  reticleSkin = 'clasica',
+  dogSkin = 'cobrizo',
+  pointerMode = false,
+  onPointerShoot,
+  settingsOpen = false,
+  wind = 0,
 }: GameStageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Modo puntero (sin cámara): posición normalizada de ratón/dedo arrastrando
+  // y flash local de disparo (el ratón dispara al bajar; el dedo, al soltar).
+  const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null);
+  const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const [lastPointerShotAt, setLastPointerShotAt] = useState(0);
+  const aimingPointerIdRef = useRef<number | null>(null);
+  const apuntarConPuntero = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return { x: 0.5, y: 0.5 };
+    }
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    return {
+      x: clamp01((e.clientX - rect.left) / rect.width),
+      y: clamp01((e.clientY - rect.top) / rect.height),
+    };
+  };
+  const dispararConPuntero = (punto: { x: number; y: number }) => {
+    setLastPointerShotAt(performance.now());
+    onPointerShoot?.(punto);
+  };
+  // Barra espaciadora: disparo extra en modo puntero (con ratón/táctil ya apuntado).
+  useEffect(() => {
+    if (!pointerMode) {
+      return;
+    }
+    const alPulsar = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && pointerPosRef.current && !isPaused && !settingsOpen) {
+        e.preventDefault();
+        dispararConPuntero(pointerPosRef.current);
+      }
+    };
+    window.addEventListener('keydown', alPulsar);
+    return () => window.removeEventListener('keydown', alPulsar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pointerMode, isPaused, settingsOpen, onPointerShoot]);
   // Contadores para el FPS de render y el throttle del overlay debug (Fase 8).
   const framesRenderRef = useRef(0);
   const framesDebugRef = useRef(0);
   const [renderFps, setRenderFps] = useState(0);
+  // Resolución adaptativa por FPS real: si el render cae <45 FPS se baja la
+  // escala del backing (pasos de 0,1 hasta 0,5); si vuelve a ≥57 FPS durante
+  // ~2 s se sube un paso hasta 1 (histéresis para no oscilar).
+  const [perfScale, setPerfScale] = useState(1);
+  const rachaAltaRef = useRef(0);
   useEffect(() => {
     const intervalo = window.setInterval(() => {
-      setRenderFps(framesRenderRef.current * 2);
+      const fps = framesRenderRef.current * 2;
       framesRenderRef.current = 0;
+      setRenderFps(fps);
+      if (fps > 0 && fps < 45) {
+        rachaAltaRef.current = 0;
+        setPerfScale((s) => Math.max(0.5, Math.round((s - 0.1) * 100) / 100));
+      } else if (fps >= 57) {
+        rachaAltaRef.current += 1;
+        if (rachaAltaRef.current >= 4) {
+          rachaAltaRef.current = 0;
+          setPerfScale((s) => Math.min(1, Math.round((s + 0.1) * 100) / 100));
+        }
+      } else {
+        rachaAltaRef.current = 0;
+      }
     }, 500);
     return () => window.clearInterval(intervalo);
   }, []);
-  // Resolución adaptativa: backing = tamaño CSS × DPR (cap 2, borde largo
-  // máx. 2560 px para no disparar el coste de fill en 4K), recalculado en
-  // resize/orientación. Aspecto = el de la ventana: sin distorsión ni
-  // letterbox en pantallas anchas, estrechas o verticales.
-  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 320, h: 240 });
+  // Tamaño base (escala 1): backing = tamaño CSS × DPR (cap 2, borde largo
+  // máx. 2560 px), recalculado en resize/orientación. Aspecto = el de la
+  // ventana: sin distorsión ni letterbox. El tamaño efectivo = base × escala
+  // adaptativa; las cachés de render se invalidan solas al cambiar el tamaño.
+  const [baseSize, setBaseSize] = useState<{ w: number; h: number }>({ w: 320, h: 240 });
   useLayoutEffect(() => {
     const ajustar = () => {
       const canvas = canvasRef.current;
@@ -180,12 +254,19 @@ export function GameStage({
       const escala = Math.min(dpr, 2560 / Math.max(cssW, cssH));
       const w = Math.max(160, Math.round(cssW * escala));
       const h = Math.max(120, Math.round(cssH * escala));
-      setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      setBaseSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
     ajustar();
     window.addEventListener('resize', ajustar);
     return () => window.removeEventListener('resize', ajustar);
   }, []);
+  const canvasSize = useMemo(
+    () => ({
+      w: Math.max(160, Math.round(baseSize.w * perfScale)),
+      h: Math.max(120, Math.round(baseSize.h * perfScale)),
+    }),
+    [baseSize, perfScale],
+  );
 
   // Dibujo debug: landmarks + conexiones, con espejado y mapeo object-cover.
   useEffect(() => {
@@ -206,9 +287,13 @@ export function GameStage({
     const ahora = performance.now();
     // Espacio 3D, juego y mira siempre; el overlay de landmarks solo en debug.
     drawScene3D(ctx);
+    drawWind(ctx, wind, ahora);
+    // Las aves llevadas se dibujan ANTES del perro: su cuello queda bajo el
+    // hocico y el perro parece agarrarlas de verdad con la boca.
     drawDucks(ctx, ducks, ahora);
-    drawDog(ctx, dog, ahora);
+    // La hierba de primer plano va DEBAJO del perro: no debe taparlo.
     drawForegroundGrass(ctx);
+    drawDog(ctx, dog, ahora, dogSkin);
     drawBullets(ctx, bullets);
     drawHitEffects(ctx, effects, ahora);
     if (showWorldDebug) {
@@ -267,21 +352,38 @@ export function GameStage({
       });
     }
 
-    // Crosshair del punto de mira (aimPoint ya viene espejado [0,1] y suavizado).
-    if (pistolAimPoint) {
+    // Crosshair del punto de mira (mano con cámara, o puntero ratón/táctil).
+    if (pistolAimPoint || (pointerMode && pointerPos)) {
       const radio = Math.max(5, canvas.width * 0.012);
       // Flash + retroceso de la mira tras el disparo (160 ms).
-      const flashP = shotFlashAt > 0 ? Math.min(1, (ahora - shotFlashAt) / 160) : 1;
+      const flashAt = Math.max(shotFlashAt, lastPointerShotAt);
+      const flashP = flashAt > 0 ? Math.min(1, (ahora - flashAt) / 160) : 1;
       const retroceso = flashP < 1 ? radio * 0.45 * (1 - flashP) : 0;
-      const centroBase =
-        video && video.videoWidth > 0
-          ? {
-              x: offsetX + pistolAimPoint.x * videoW,
-              y: offsetY + pistolAimPoint.y * videoH,
-            }
-          : { x: pistolAimPoint.x * canvas.width, y: pistolAimPoint.y * canvas.height };
+      let centroBase: { x: number; y: number };
+      if (!pistolAimPoint && pointerPos) {
+        // Puntero: normalizado sobre el canvas a pantalla completa, sin mapeo de video.
+        centroBase = { x: pointerPos.x * canvas.width, y: pointerPos.y * canvas.height };
+      } else if (video && video.videoWidth > 0) {
+        centroBase = {
+          x: offsetX + (pistolAimPoint?.x ?? 0.5) * videoW,
+          y: offsetY + (pistolAimPoint?.y ?? 0.5) * videoH,
+        };
+      } else {
+        centroBase = {
+          x: (pistolAimPoint?.x ?? 0.5) * canvas.width,
+          y: (pistolAimPoint?.y ?? 0.5) * canvas.height,
+        };
+      }
       const centro = { x: centroBase.x, y: centroBase.y - retroceso };
-      const color = isArmed ? '#f8b800' : isPistolGesture ? '#22ff88' : '#e5e5e5';
+      const skinMira = RETICLE_SKINS[reticleSkin];
+      const color =
+        !pistolAimPoint && pointerMode
+          ? skinMira.pistol
+          : isArmed
+            ? skinMira.armed
+            : isPistolGesture
+              ? skinMira.pistol
+              : skinMira.idle;
 
       // Mira pixelada NES: cruz de bloques alineados a la rejilla lógica,
       // con sombra negra desplazada y esquinas en escuadra. Sin círculos.
@@ -319,7 +421,7 @@ export function GameStage({
 
       if (flashP < 1) {
         ctx.globalAlpha = 1 - flashP;
-        ctx.strokeStyle = '#f8b800';
+        ctx.strokeStyle = skinMira.flash;
         ctx.lineWidth = Math.max(2, unidad);
         const lado = Math.round((radio * (1 + flashP * 1.8)) / unidad) * unidad * 2;
         ctx.strokeRect(cx - lado / 2, cy - lado / 2, lado, lado);
@@ -340,26 +442,81 @@ export function GameStage({
     isPistolGesture,
     isArmed,
     shotFlashAt,
+    reticleSkin,
+    dogSkin,
+    pointerMode,
+    pointerPos,
+    lastPointerShotAt,
+    wind,
   ]);
 
   return (
     <div className="bg-nes-sky relative h-dvh w-full overflow-hidden">
-      <video
-        ref={setVideoRef}
-        autoPlay
-        playsInline
-        muted
-        aria-label="Vista de la cámara (espejada)"
-        style={{ transform: 'scaleX(-1)' }}
-        className="absolute inset-0 h-full w-full object-cover"
-      />
+      {!pointerMode && (
+        <video
+          ref={setVideoRef}
+          autoPlay
+          playsInline
+          muted
+          aria-label="Vista de la cámara (espejada)"
+          style={{ transform: 'scaleX(-1)' }}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
       <canvas
         ref={canvasRef}
         width={canvasSize.w}
         height={canvasSize.h}
         aria-label="Escena del juego a pantalla completa (resolución interna adaptada a la ventana)"
         style={{ imageRendering: 'pixelated' }}
-        className="crisp absolute inset-0 h-full w-full"
+        className={`crisp absolute inset-0 h-full w-full ${pointerMode ? 'cursor-none touch-none' : ''}`}
+        onPointerDown={(e) => {
+          if (!pointerMode || isPaused || settingsOpen) {
+            return;
+          }
+          const punto = apuntarConPuntero(e);
+          setPointerPos(punto);
+          pointerPosRef.current = punto;
+          if (e.pointerType === 'touch') {
+            // Táctil: el dedo primero apunta/arrastra; dispara al soltar (pointerup).
+            aimingPointerIdRef.current = e.pointerId;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Sin captura explícita el arrastre sigue llegando al canvas.
+            }
+          } else {
+            dispararConPuntero(punto);
+          }
+        }}
+        onPointerMove={(e) => {
+          if (!pointerMode) {
+            return;
+          }
+          if (e.pointerType === 'touch' && aimingPointerIdRef.current !== e.pointerId) {
+            return;
+          }
+          const punto = apuntarConPuntero(e);
+          setPointerPos(punto);
+          pointerPosRef.current = punto;
+        }}
+        onPointerUp={(e) => {
+          if (
+            !pointerMode ||
+            e.pointerType !== 'touch' ||
+            aimingPointerIdRef.current !== e.pointerId
+          ) {
+            return;
+          }
+          aimingPointerIdRef.current = null;
+          const punto = apuntarConPuntero(e);
+          setPointerPos(punto);
+          pointerPosRef.current = punto;
+          dispararConPuntero(punto);
+        }}
+        onPointerCancel={() => {
+          aimingPointerIdRef.current = null;
+        }}
       />
       <Hud hud={hud} />
 
@@ -406,12 +563,15 @@ export function GameStage({
                 No se detecta tu mano. Muéstrala de nuevo para seguir jugando.
               </p>
             )}
-            <div className="mt-4 hidden w-56 shrink-0 sm:block">
-              <GestureDiagram />
-            </div>
+            {!pointerMode && (
+              <div className="mt-4 hidden w-56 shrink-0 sm:block">
+                <GestureDiagram />
+              </div>
+            )}
             <p className="mt-3 max-w-xs text-sm text-white/80">
-              Índice y anular extendidos apuntan; dispara con un micro-empujón de la mano o bajando
-              el pulgar.
+              {pointerMode
+                ? 'Apunta con el ratón o arrastrando el dedo y dispara con clic, al soltar o con la barra espaciadora.'
+                : 'Índice y anular extendidos apuntan; dispara con un micro-empujón de la mano o bajando el pulgar.'}
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-3">
               <button
@@ -451,7 +611,7 @@ export function GameStage({
                   ? `⚠ ${handTrackingError}`
                   : !isHandModelLoaded
                     ? 'DEBUG · cargando modelo…'
-                    : `DEBUG · ${handLandmarks ? '21 landmarks' : 'sin mano'} · tracking ${detectionFps.toFixed(0)} FPS · render ${renderFps.toFixed(0)} FPS · ${isPistolGesture ? (isArmed ? 'PISTOL · LISTO — baja el pulgar junto al índice' : 'PISTOL') : 'NO PISTOL'} · disparos: ${shotCount} · balas: ${ammo === Infinity ? '∞' : ammo}`}
+                    : `DEBUG · ${handLandmarks ? '21 landmarks' : 'sin mano'} · tracking ${detectionFps.toFixed(0)} FPS · render ${renderFps.toFixed(0)} FPS · escala ${Math.round(perfScale * 100)}% · ${isPistolGesture ? (isArmed ? 'PISTOL · LISTO — baja el pulgar junto al índice' : 'PISTOL') : 'NO PISTOL'} · disparos: ${shotCount} · balas: ${ammo === Infinity ? '∞' : ammo}`}
               </p>
               {isHandModelLoaded && !handTrackingError && (
                 <>
@@ -491,9 +651,9 @@ export function GameStage({
           >
             <span
               aria-hidden="true"
-              className={`h-2.5 w-2.5 rounded-full ${isCameraReady ? 'animate-pulse bg-green-400' : 'bg-red-500'}`}
+              className={`h-2.5 w-2.5 rounded-full ${pointerMode ? 'animate-pulse bg-amber-400' : isCameraReady ? 'animate-pulse bg-green-400' : 'bg-red-500'}`}
             />
-            {isCameraReady ? 'Cámara activa' : 'Cámara inactiva'}
+            {pointerMode ? 'Ratón/táctil' : isCameraReady ? 'Cámara activa' : 'Cámara inactiva'}
           </p>
         </div>
 
@@ -528,10 +688,10 @@ export function GameStage({
           <button
             type="button"
             onClick={onStopCamera}
-            aria-label="Detener la cámara y salir al inicio"
+            aria-label={pointerMode ? 'Salir al inicio' : 'Detener la cámara y salir al inicio'}
             className="cursor-pointer rounded-full bg-red-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300"
           >
-            Detener cámara
+            {pointerMode ? 'Salir' : 'Detener cámara'}
           </button>
         </div>
       </div>

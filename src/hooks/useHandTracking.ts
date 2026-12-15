@@ -1,5 +1,17 @@
-import { FilesetResolver, HandLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
+import type { HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { useEffect, useRef, useState } from 'react';
+
+/**
+ * MediaPipe se carga con import dinámico (carga diferida): el chunk de
+ * tasks-vision (~600 kB) no entra en el bundle inicial ni se descarga en
+ * modo ratón/táctil, donde el tracking ni se habilita. Los tipos sí son
+ * estáticos porque se borran al compilar.
+ */
+type VisionModule = typeof import('@mediapipe/tasks-vision');
+
+function cargarModuloVision(): Promise<VisionModule> {
+  return import('@mediapipe/tasks-vision');
+}
 
 export interface UseHandTrackingOptions {
   /** Si es false, no se carga el modelo ni se detecta (p. ej. fuera del juego). */
@@ -39,9 +51,12 @@ function hayWebGL(): boolean {
 }
 
 /** Crea el HandLandmarker con el delegate indicado. */
-async function crearHandLandmarker(delegate: 'GPU' | 'CPU'): Promise<HandLandmarker> {
-  const vision = await FilesetResolver.forVisionTasks(WASM_PATH);
-  return HandLandmarker.createFromOptions(vision, {
+async function crearHandLandmarker(
+  vision: VisionModule,
+  delegate: 'GPU' | 'CPU',
+): Promise<HandLandmarker> {
+  const fileset = await vision.FilesetResolver.forVisionTasks(WASM_PATH);
+  return vision.HandLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetPath: MODEL_PATH, delegate },
     runningMode: 'VIDEO',
     numHands: 1,
@@ -76,6 +91,7 @@ export function useHandTracking(
     }
 
     let cancelado = false;
+    let vision: VisionModule | null = null;
     let landmarker: HandLandmarker | null = null;
     let rafId = 0;
     let ultimoVideoTime = -1;
@@ -115,7 +131,8 @@ export function useHandTracking(
       modeloCargado = false;
       setIsLoaded(false);
       try {
-        landmarker = await crearHandLandmarker('CPU');
+        vision ??= await cargarModuloVision();
+        landmarker = await crearHandLandmarker(vision, 'CPU');
         if (cancelado) {
           landmarker.close();
           landmarker = null;
@@ -215,11 +232,15 @@ export function useHandTracking(
         let creado: HandLandmarker;
         // Sin WebGL se entra directamente con CPU (fallback Canvas 2D / wasm).
         const preferido: 'GPU' | 'CPU' = hayWebGL() ? 'GPU' : 'CPU';
+        vision = await cargarModuloVision();
+        if (cancelado) {
+          return;
+        }
         try {
-          creado = await crearHandLandmarker(preferido);
+          creado = await crearHandLandmarker(vision, preferido);
           delegateActual = preferido;
         } catch {
-          creado = await crearHandLandmarker('CPU');
+          creado = await crearHandLandmarker(vision, 'CPU');
           delegateActual = 'CPU';
         }
         if (cancelado) {
