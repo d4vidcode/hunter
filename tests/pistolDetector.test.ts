@@ -223,24 +223,27 @@ describe('detectPistolGesture', () => {
 });
 
 describe('RecoilDetector', () => {
-  it('secuencia de recoil con pulgar → exactamente 1 disparo', () => {
+  it('bajar la extensión del pulgar SIN acercarlo al índice NO dispara; acercarlo sí', () => {
     const det = new RecoilDetector();
-    const eventos = [
-      muestra(0, 0.5, 0.9),
-      muestra(16, 0.5, 0.9),
-      muestra(32, 0.5, 0.85),
-      muestra(48, 0.5, 0.3), // gatillazo: dispara
-      muestra(64, 0.5, 0.3), // sigue abajo: NO repite
-      muestra(80, 0.5, 0.3),
-    ].map((s) => det.push(s));
-    const disparos = eventos.filter((e) => e !== null);
-    assert.equal(disparos.length, 1);
-    assert.equal(disparos[0]?.signal, 'pulgar');
-    assert.equal(disparos[0]?.timestamp, 48);
-
-    // Rearme: nuevo pico + bajada vuelve a disparar.
-    assert.equal(det.push(muestra(96, 0.5, 0.9)), null);
-    assert.equal(det.push(muestra(112, 0.5, 0.25))?.signal, 'pulgar');
+    const lejos = (t: number, ext: number) => ({
+      ...muestra(t, 0.5, ext),
+      thumbToIndexRatio: 0.65,
+    });
+    const cerca = (t: number, ext: number) => ({
+      ...muestra(t, 0.5, ext),
+      thumbToIndexRatio: 0.18,
+    });
+    assert.equal(det.push(lejos(0, 0.9)), null);
+    assert.equal(det.push(lejos(16, 0.9)), null);
+    // La extensión cae en picado, pero el pulgar sigue LEJOS del índice: nada.
+    assert.equal(det.push(lejos(32, 0.25)), null);
+    assert.equal(det.push(lejos(48, 0.25)), null);
+    // Ahora el pulgar se acerca al índice: dispara una sola vez.
+    assert.equal(det.push(cerca(64, 0.25))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(80, 0.25)), null);
+    // Rearme al alejar el pulgar y volver a acercarlo.
+    assert.equal(det.push(lejos(96, 0.9)), null);
+    assert.equal(det.push(cerca(112, 0.25))?.signal, 'gatillo');
   });
 
   it('micro-empujón rápido dispara una sola vez por flanco de subida (solo si se activa)', () => {
@@ -260,6 +263,19 @@ describe('RecoilDetector', () => {
     }
   });
 
+  it('mover o retroceder la mano rápido NO dispara (sin acercar el pulgar)', () => {
+    const det = new RecoilDetector();
+    const lejos = (t: number, x: number) => ({
+      ...muestra(t, x, 0.3),
+      thumbToIndexRatio: 0.65,
+    });
+    assert.equal(det.push(lejos(0, 0.5)), null);
+    assert.equal(det.push(lejos(16, 0.51)), null); // avance rápido: sin disparo
+    assert.equal(det.push(lejos(32, 0.52)), null);
+    assert.equal(det.push(lejos(48, 0.51)), null); // retroceso de la mano: sin disparo
+    assert.equal(det.push(lejos(64, 0.5)), null);
+  });
+
   it('micro-tirón funciona al activarlo en la configuración', () => {
     const det = new RecoilDetector({
       signals: { pulgar: false, microEmpuje: false, microTiron: true },
@@ -271,8 +287,8 @@ describe('RecoilDetector', () => {
     assert.equal(evento?.signal, 'micro-tiron');
   });
 
-  it('configuración por defecto: pulgar y gatillo activas, micro-empujón y tirón no', () => {
-    assert.equal(RECOIL_CONFIG.signals.pulgar, true);
+  it('configuración por defecto: solo el gatillo; extensión, micro-empujón y tirón no', () => {
+    assert.equal(RECOIL_CONFIG.signals.pulgar, false);
     assert.equal(RECOIL_CONFIG.signals.gatillo, true);
     // B desactivada: disparaba sola al mover la mano para apuntar.
     assert.equal(RECOIL_CONFIG.signals.microEmpuje, false);
@@ -280,7 +296,7 @@ describe('RecoilDetector', () => {
     assert.equal(RECOIL_CONFIG.cooldownMs, 180);
     const merged = mergeRecoilConfig({ signals: { microTiron: true } });
     assert.equal(merged.signals.microTiron, true);
-    assert.equal(merged.signals.pulgar, true);
+    assert.equal(merged.signals.pulgar, false);
     assert.equal(merged.gatillo.windowMs, RECOIL_CONFIG.gatillo.windowMs);
   });
 
@@ -319,10 +335,10 @@ describe('RecoilDetector', () => {
     );
   });
 
-  it('umbrales permisivos: pulgar 0,62→0,38 y gatillo 0,60→0,38 ya disparan', () => {
-    const porPulgar = new RecoilDetector();
-    assert.equal(porPulgar.push(muestra(0, 0.5, 0.62)), null);
-    assert.equal(porPulgar.push(muestra(100, 0.5, 0.38))?.signal, 'pulgar');
+  it('umbrales permisivos: la extensión sola no dispara; el gatillo 0,60→0,38 sí', () => {
+    const soloExtension = new RecoilDetector();
+    assert.equal(soloExtension.push(muestra(0, 0.5, 0.62)), null);
+    assert.equal(soloExtension.push(muestra(100, 0.5, 0.38)), null);
 
     const porGatillo = new RecoilDetector();
     assert.equal(porGatillo.push({ ...muestra(0, 0.5, 0.3), thumbToIndexRatio: 0.6 }), null);

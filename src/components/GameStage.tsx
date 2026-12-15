@@ -69,7 +69,7 @@ interface GameStageProps {
   pistolAimPoint: AimPoint | null;
   /** Estado confirmado del gesto pistola (tras histéresis). */
   isPistolGesture: boolean;
-  /** Forma estable y fuera de cooldown: un recoil (pulgar o micro-empujón) dispara. */
+  /** Forma estable y fuera de cooldown: acercar el pulgar al índice dispara. */
   isArmed: boolean;
   /** Instante del último disparo (performance.now) para el flash de la mira; 0 si ninguno. */
   shotFlashAt: number;
@@ -571,7 +571,7 @@ export function GameStage({
             <p className="mt-3 max-w-xs text-sm text-white/80">
               {pointerMode
                 ? 'Apunta con el ratón o arrastrando el dedo y dispara con clic, al soltar o con la barra espaciadora.'
-                : 'Índice y anular extendidos apuntan; dispara con un micro-empujón de la mano o bajando el pulgar.'}
+                : 'Índice y anular extendidos apuntan; dispara acercando el pulgar al índice. Mover o retroceder la mano no dispara.'}
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-3">
               <button

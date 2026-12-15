@@ -25,8 +25,9 @@ export interface AppSettings {
   /** Modo zurdo: no espeja el eje X al proyectar la mira. */
   leftHanded: boolean;
   /**
-   * false si en la calibración el pulgar no se detectó con fiabilidad:
-   * sin señal A, quedan el gatillo (A2) reforzado y el micro-empujón (B) estricto.
+   * false si en la calibración el pulgar no se detectó con fiabilidad por
+   * extensión: el disparo sigue siendo solo por proximidad pulgar–índice,
+   * con el umbral de «cerca» más permisivo (ver effectiveRecoilConfig).
    */
   thumbReliable: boolean;
   /** Instante (ms) de la última calibración aplicada; null si nunca se calibró. */
@@ -213,7 +214,7 @@ export interface CalibrationSample {
 export interface CalibrationResult {
   /** Sensibilidad de recoil recomendada [0.6, 1.8]. */
   recoilSensitivity: number;
-  /** false si el pulgar no alcanzó nunca un pico fiable: sin señal A (gatillo + micro-empujón estricto). */
+  /** false si el pulgar no alcanzó nunca un pico fiable por extensión (el gatillo por proximidad se refuerza). */
   thumbReliable: boolean;
   avgConfidence: number;
   /** Percentil 90 de la velocidad de la palma durante la calibración. */
@@ -238,7 +239,7 @@ function percentil(valores: number[], p: number): number {
  * - Mano brusca (p90 alto): sensibilidad baja, se exigen gestos más claros
  *   para evitar disparos fantasma al mover la mano.
  * - Confianza media baja: un poco más de sensibilidad compensa.
- * - Pulgar que nunca despega: no fiable → disparo solo con micro-empujón.
+ * - Pulgar que nunca despega: no fiable → la proximidad pulgar–índice se refuerza.
  */
 export function computeCalibration(samples: CalibrationSample[]): CalibrationResult {
   if (samples.length === 0) {
@@ -283,12 +284,14 @@ export function computeCalibration(samples: CalibrationSample[]): CalibrationRes
 }
 
 /**
- * Aplica la sensibilidad (y el fallback sin pulgar) a la configuración de
- * recoil: sensibilidad > 1 baja los umbrales (disparo más fácil),
- * < 1 los sube (más estricto). Si el pulgar no es fiable por extensión, la
- * señal A se desactiva pero el gatillo por proximidad (A2) se mantiene y se
- * refuerza, y el micro-empujón (B) se activa como red de seguridad con un
- * umbral alto y alineado con el cañón (sin él, ese usuario no puede disparar).
+ * Aplica la sensibilidad a la configuración de recoil y FUERZA la única
+ * señal de disparo: el gatillo por proximidad (el pulgar se acerca al
+ * índice). La extensión del pulgar (A), el micro-empujón (B) y el
+ * micro-tirón/retroceso (C) quedan siempre desactivados: apuntar moviendo
+ * o retrocediendo la mano nunca dispara. Sensibilidad > 1 acerca los
+ * umbrales del gatillo (disparo más fácil), < 1 los aleja. Si el pulgar no
+ * fue fiable por extensión en la calibración, el «cerca» del gatillo se
+ * hace más permisivo (la geometría pulgar–índice sigue siendo la señal).
  */
 export function effectiveRecoilConfig(
   sensitivity: number,
@@ -297,6 +300,10 @@ export function effectiveRecoilConfig(
 ): RecoilConfig {
   const s = clamp(Number.isFinite(sensitivity) ? sensitivity : 1, 0.5, 2);
   const cfg = mergeRecoilConfig(base);
+  // Única señal posible en el juego: gatillo por proximidad pulgar–índice.
+  // Nunca disparan la extensión del pulgar ni el movimiento/retroceso de la
+  // mano, sea cual sea la calibración guardada.
+  cfg.signals = { pulgar: false, gatillo: true, microEmpuje: false, microTiron: false };
   cfg.pulgar = {
     peakMin: clamp(cfg.pulgar.peakMin / s, 0.3, 0.8),
     downMax: clamp(cfg.pulgar.downMax / s, 0.15, 0.8),
@@ -319,17 +326,11 @@ export function effectiveRecoilConfig(
     minSpeedPerSec: Math.max(0.05, cfg.microTiron.minSpeedPerSec / s),
   };
   if (!thumbReliable) {
-    // A off; A2 reforzada (cerca más permisivo) y B como red estricta:
-    // umbral alto (≥0,85 u/s) y alineado con el cañón en el detector, para
-    // que apuntar rápido no dispare pero un empujón-dedito deliberado, sí.
-    cfg.signals.pulgar = false;
+    // El pulgar no se detectó bien por extensión: la señal sigue siendo la
+    // proximidad al índice, solo que con un «cerca» más permisivo.
     cfg.gatillo = {
       ...cfg.gatillo,
       nearMax: clamp(cfg.gatillo.nearMax + 0.08, 0.2, 0.5),
-    };
-    cfg.signals.microEmpuje = true;
-    cfg.microEmpuje = {
-      speedUpPerSec: Math.max(cfg.microEmpuje.speedUpPerSec, 0.85),
     };
   }
   return cfg;

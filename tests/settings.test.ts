@@ -33,7 +33,7 @@ describe('calibración Fase 6C: de las muestras a la sensibilidad', () => {
     assert.equal(r.recoilSensitivity, 0.8);
   });
 
-  it('pulgar que nunca despega → no fiable: disparo solo con micro-empujón', () => {
+  it('pulgar que nunca despega → no fiable por extensión', () => {
     const r = computeCalibration(muestras(0.9, 0.3, 0.9));
     assert.equal(r.thumbReliable, false);
     assert.equal(r.maxThumbExtension, 0.3);
@@ -56,31 +56,33 @@ describe('effectiveRecoilConfig: la sensibilidad afecta claramente al disparo', 
   it('sensibilidad alta baja los umbrales; baja los sube', () => {
     const alta = effectiveRecoilConfig(2, true);
     const baja = effectiveRecoilConfig(0.5, true);
-    assert.ok(alta.microEmpuje.speedUpPerSec < RECOIL_CONFIG.microEmpuje.speedUpPerSec);
-    assert.ok(baja.microEmpuje.speedUpPerSec > RECOIL_CONFIG.microEmpuje.speedUpPerSec);
-    assert.ok(Math.abs(alta.microEmpuje.speedUpPerSec - 0.25) < 1e-9);
-    assert.ok(Math.abs(baja.microEmpuje.speedUpPerSec - 1) < 1e-9);
-    assert.ok(alta.pulgar.peakMin < RECOIL_CONFIG.pulgar.peakMin);
-    assert.ok(baja.pulgar.peakMin > RECOIL_CONFIG.pulgar.peakMin);
+    // Señal única: el gatillo por proximidad. Ni extensión ni movimiento.
+    assert.equal(alta.signals.gatillo, true);
+    assert.equal(alta.signals.pulgar, false);
+    assert.equal(alta.signals.microEmpuje, false);
+    assert.equal(alta.signals.microTiron, false);
+    assert.equal(baja.signals.gatillo, true);
+    assert.equal(baja.signals.microEmpuje, false);
     // Gatillo: más sensible dispara antes (nearMax mayor) y arma más fácil.
     assert.ok(alta.gatillo.nearMax > RECOIL_CONFIG.gatillo.nearMax);
     assert.ok(baja.gatillo.nearMax < RECOIL_CONFIG.gatillo.nearMax);
     assert.ok(alta.gatillo.farMin < RECOIL_CONFIG.gatillo.farMin);
   });
 
-  it('sin pulgar fiable: A off, gatillo reforzado y micro-empujón estricto activo', () => {
+  it('sin pulgar fiable: solo gatillo reforzado; el movimiento nunca dispara', () => {
     const cfg = effectiveRecoilConfig(1, false);
     assert.equal(cfg.signals.pulgar, false);
     assert.equal(cfg.signals.gatillo, true);
     assert.ok(cfg.gatillo.nearMax > RECOIL_CONFIG.gatillo.nearMax);
-    assert.equal(cfg.signals.microEmpuje, true);
-    assert.ok(cfg.microEmpuje.speedUpPerSec >= 0.85);
+    assert.equal(cfg.signals.microEmpuje, false);
+    assert.equal(cfg.signals.microTiron, false);
   });
 
   it('no muta la configuración base', () => {
     effectiveRecoilConfig(2, false);
     assert.equal(RECOIL_CONFIG.microEmpuje.speedUpPerSec, 0.5);
-    assert.equal(RECOIL_CONFIG.signals.pulgar, true);
+    assert.equal(RECOIL_CONFIG.signals.pulgar, false);
+    assert.equal(RECOIL_CONFIG.signals.gatillo, true);
   });
 });
 

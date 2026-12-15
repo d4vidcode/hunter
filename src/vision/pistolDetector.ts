@@ -367,7 +367,7 @@ export type RecoilSignal = 'pulgar' | 'gatillo' | 'micro-empuje' | 'micro-tiron'
 export interface RecoilConfig {
   /** Guard entre disparos (ms) aplicado por el hook. */
   cooldownMs: number;
-  /** Señales activas. Por defecto: pulgar (principal) + micro-empujón (respaldo). */
+  /** Señales activas. Por defecto SOLO el gatillo (A2): el pulgar se acerca al índice. */
   signals: { pulgar: boolean; gatillo: boolean; microEmpuje: boolean; microTiron: boolean };
   /**
    * Señal A (gatillazo con pulgar): tras un pico >= peakMin, el pulgar cae a
@@ -396,12 +396,11 @@ export interface RecoilConfig {
 /** Umbrales por defecto del recoil: ajustables desde la configuración del juego. */
 export const RECOIL_CONFIG: RecoilConfig = {
   cooldownMs: 180,
-  // Micro-empujón (B) DESACTIVADO por defecto: al apuntar, la mano se mueve
-  // rápido y disparaba sola («ni lo muevo y dispara»). El disparo es el pulgar:
-  // extensión (A) o bajada junto al índice (A2), ahora con umbrales más
-  // permisivos y ventanas más largas (corrección "no reconoce el disparo":
-  // un pulgar real rara vez baja de 0,65 a 0,38 en 320 ms).
-  signals: { pulgar: true, gatillo: true, microEmpuje: false, microTiron: false },
+  // ÚNICA señal de disparo: el gatillo por proximidad (A2). La extensión del
+  // pulgar (A), el micro-empujón (B) y el micro-tirón/retroceso (C) quedan
+  // DESACTIVADOS: mover o retroceder la mano para apuntar NO debe disparar;
+  // solo dispara acercar el pulgar al segmento del índice.
+  signals: { pulgar: false, gatillo: true, microEmpuje: false, microTiron: false },
   pulgar: { peakMin: 0.55, downMax: 0.45, windowMs: 450, minDrop: 0.2 },
   gatillo: { farMin: 0.48, nearMax: 0.4, windowMs: 480, minDrop: 0.18 },
   microEmpuje: { speedUpPerSec: 0.5 },

@@ -80,7 +80,8 @@ const STABLE_MS = 120;
  * - Histéresis: entra en PISTOL tras 2 frames con confianza > 0.7 y sale tras
  *   10 frames con confianza < 0.3 (tolera pérdidas breves de tracking y el
  *   recoil; antes salía al instante y la mano «dejaba de reconocerse»).
- * - Disparo: RecoilDetector (A pulgar / B micro-empujón / C micro-tirón)
+ * - Disparo: SOLO el gatillo por proximidad (el pulgar se acerca al índice)
+ *   del RecoilDetector; mover o retroceder la mano nunca dispara.
  *   alimentado solo en estado PISTOL estable; cooldown y `enabled` como guardas.
  * `videoRef` queda reservado para futuras lecturas de dimensiones; los
  * landmarks llegan ya calculados por useHandTracking.

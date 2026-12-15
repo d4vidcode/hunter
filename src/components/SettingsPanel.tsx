@@ -313,8 +313,8 @@ export function SettingsPanel({
           {settings.calibratedAt === null
             ? 'Sin calibrar todavía: pulsa Jugar y mantén la pistola 2 s para un ajuste a tu medida.'
             : settings.thumbReliable
-              ? '✔ Calibración guardada: tu pulgar se detecta bien (dispara bajándolo, con micro-empujón o ambos).'
-              : '⚠ Tu pulgar no se detectó bien por extensión: dispara bajándolo junto al índice (gatillo por proximidad).'}
+              ? '✔ Calibración guardada: dispara acercando el pulgar al índice.'
+              : '⚠ Tu pulgar no se detectó bien por extensión: dispara acercándolo al índice (gatillo por proximidad, umbral reforzado).'}
         </p>
 
         <div className="mt-5 flex flex-wrap gap-3">

@@ -4,7 +4,8 @@
 
 **Hunter** es un juego de caza estilo _Duck Hunt_ que se juega en el navegador con tu
 **webcam**: tu mano hace de pistola. El dedo índice extendido apunta y la mira pixelada sigue la
-dirección de tu dedo; bajas el pulgar (o das un micro-empujón) para disparar. La detección de la
+dirección de tu dedo; acercas el pulgar al índice para disparar (mover o retroceder la mano no
+dispara). La detección de la
 mano se ejecuta íntegramente en tu dispositivo con **MediaPipe HandLandmarker** (el video nunca
 sale del navegador).
 
@@ -20,7 +21,7 @@ pequeñas y lentas; al acercarse, grandes y rápidas).
 2. **Calibración**: mantén el gesto pistola durante 2 segundos. Además de validar la detección,
    se mide la confianza de tu mano y la velocidad natural de tu recoil para ajustar la
    sensibilidad a tu estilo (mano lenta → más sensible; brusca → más estricta). Si tu pulgar no
-   se detecta bien, el disparo pasa a depender del micro-empujón. El resultado se guarda en el
+   se detecta bien por extensión, el gatillo por proximidad al índice se refuerza. El resultado se guarda en el
    navegador (o pulsa _Empezar ahora_ para saltarla).
 3. **Ajustes (tecla S)**: sensibilidad de recoil, facilidad de acierto (radio de impacto),
    volumen/silencio, modo zurdo, **frecuencia de aparición de cada ave** (0–300 %), probabilidad
@@ -32,9 +33,8 @@ pequeñas y lentas; al acercarse, grandes y rápidas).
    arriba. El resto de dedos quedan cerrados.
 6. **Apunta** moviendo la mano: la mira es la prolongación del cañón (índice), suavizada de
    forma adaptativa para que no tiemble cuando estás quieto pero responda al moverte rápido.
-7. **Dispara** bajando el pulgar de golpe, como el martillo de una pistola real. También
-   disparan el micro-empujón de la mano alineado con el cañón y cerrar de golpe el dedo medio
-   o el anular si los llevas extendidos.
+7. **Dispara** acercando el pulgar al índice, como el martillo de una pistola real. Es la única
+   señal de disparo: mover o retroceder la mano para apuntar nunca dispara.
 8. **Reglas de ronda**: munición limitada (4 balas por ave en modo normal, 2 en difícil),
    **3 vidas** y **35 s por ronda** (28 s en difícil). Al quedarte sin balas —y sin ninguna en
    vuelo— la ronda se cierra en el acto. Cada ave abatida suma 100 puntos (+50 extra si es con

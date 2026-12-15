@@ -1,7 +1,7 @@
 /**
  * Diagrama de referencia del gesto pistola: índice y anular extendidos como
- * cañón, medio y meñique cerrados, pulgar libre; el disparo es un
- * micro-empujón de la mano o una bajada rápida del pulgar.
+ * cañón, medio y meñique cerrados, pulgar libre; el disparo es acercar el
+ * pulgar al índice (mover o retroceder la mano no dispara).
  */
 export function GestureDiagram() {
   const piel = '#f0bd8a';
@@ -10,7 +10,7 @@ export function GestureDiagram() {
     <svg
       viewBox="0 0 320 190"
       role="img"
-      aria-label="Diagrama de una mano en forma de pistola: el índice y el anular extendidos apuntan hacia la diana, el medio y el meñique están cerrados, el pulgar va libre y un micro-empujón o bajar el pulgar dispara."
+      aria-label="Diagrama de una mano en forma de pistola: el índice y el anular extendidos apuntan hacia la diana, el medio y el meñique están cerrados, el pulgar va libre y acercarlo al índice dispara."
       className="h-auto w-full max-w-xs"
     >
       {/* Antebrazo y manga */}
