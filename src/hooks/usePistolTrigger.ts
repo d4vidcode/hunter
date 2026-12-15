@@ -68,6 +68,8 @@ export interface UsePistolTriggerResult {
   velocity: Velocity;
   /** Última señal de recoil detectada, o null si aún no hubo ninguna. */
   lastRecoilSignal: RecoilSignal | null;
+  /** Ratio 3D pulgar–índice del último frame (para calibrar el gatillo). */
+  thumbToIndexRatio: number;
   /** Último disparo emitido, o null si aún no hubo ninguno. */
   onShoot: ShotEvent | null;
 }
@@ -116,6 +118,7 @@ export function usePistolTrigger(
   });
   const [velocity, setVelocity] = useState<Velocity>({ vx: 0, vy: 0 });
   const [lastRecoilSignal, setLastRecoilSignal] = useState<RecoilSignal | null>(null);
+  const [thumbToIndexRatio, setThumbToIndexRatio] = useState(0);
   const [lastShot, setLastShot] = useState<ShotEvent | null>(null);
 
   const onShootRef = useRef(onShoot);
@@ -173,6 +176,7 @@ export function usePistolTrigger(
     if (det) {
       setFingerExtensions(det.fingerExtensions);
       setVelocity(det.velocity);
+      setThumbToIndexRatio(det.thumbToIndexRatio);
     }
 
     // Histéresis temporal sobre la confianza cruda, con ANCLAJE de sostén:
@@ -314,6 +318,7 @@ export function usePistolTrigger(
     fingerExtensions,
     velocity,
     lastRecoilSignal,
+    thumbToIndexRatio,
     onShoot: lastShot,
   };
 }

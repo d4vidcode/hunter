@@ -58,6 +58,7 @@ import { useCamera } from './hooks/useCamera';
 import { useGameLoop } from './hooks/useGameLoop';
 import { useHandTracking } from './hooks/useHandTracking';
 import { usePistolTrigger } from './hooks/usePistolTrigger';
+import { mergeRecoilConfig, RECOIL_CONFIG } from './vision/pistolDetector';
 import type { GamePhase, HudState, RoundBanner } from './types';
 import { aimVideoAPantalla } from './vision/aimProjection';
 
@@ -110,10 +111,24 @@ export default function App() {
   useEffect(() => {
     setProtectedPenalty(settings.protectedPenalty);
   }, [settings.protectedPenalty]);
-  const recoilConfig = useMemo(
-    () => effectiveRecoilConfig(settings.recoilSensitivity, settings.thumbReliable),
-    [settings.recoilSensitivity, settings.thumbReliable],
-  );
+  const recoilConfig = useMemo(() => {
+    // Umbrales personales del gatillo medidos en la calibración (si existen)
+    // como base; la sensibilidad los escala sin solapar far/near.
+    const base = mergeRecoilConfig({
+      gatillo: {
+        farMin: settings.gatilloFar ?? RECOIL_CONFIG.gatillo.farMin,
+        nearMax: settings.gatilloNear ?? RECOIL_CONFIG.gatillo.nearMax,
+        windowMs: RECOIL_CONFIG.gatillo.windowMs,
+        minDrop: RECOIL_CONFIG.gatillo.minDrop,
+      },
+    });
+    return effectiveRecoilConfig(settings.recoilSensitivity, settings.thumbReliable, base);
+  }, [
+    settings.recoilSensitivity,
+    settings.thumbReliable,
+    settings.gatilloFar,
+    settings.gatilloNear,
+  ]);
   const [highscore, setHighscore] = useState<Highscore>(() => loadHighscore());
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
   // Progreso meta: estadísticas acumuladas y logros desbloqueados.
@@ -278,6 +293,7 @@ export default function App() {
         confidence: pistol.confidence,
         thumbExtension: pistol.fingerExtensions.pulgar,
         palmSpeed: Math.hypot(pistol.velocity.vx, pistol.velocity.vy),
+        thumbToIndexRatio: pistol.thumbToIndexRatio,
       });
     }
   });
@@ -289,6 +305,8 @@ export default function App() {
         recoilSensitivity: resultado.recoilSensitivity,
         thumbReliable: resultado.thumbReliable,
         calibratedAt: Date.now(),
+        gatilloFar: resultado.thumbFar,
+        gatilloNear: resultado.thumbNear,
       });
     }
     calibrationSamplesRef.current = [];
@@ -695,7 +713,7 @@ export default function App() {
   const calibrationSummary =
     settings.calibratedAt === null
       ? null
-      : `🎚 Calibración guardada · sensibilidad ×${settings.recoilSensitivity.toFixed(2)} · ${settings.thumbReliable ? 'pulgar fiable' : 'gatillo por proximidad al índice'}`;
+      : `🎚 Calibración guardada · sensibilidad ×${settings.recoilSensitivity.toFixed(2)} · ${settings.thumbReliable ? 'pulgar fiable' : 'gatillo por proximidad al índice'}${settings.gatilloFar !== null ? ' · gatillo calibrado a tu mano' : ''}`;
   const openSettings = () => setShowSettings(true);
   const settingsPanel = showSettings ? (
     <SettingsPanel

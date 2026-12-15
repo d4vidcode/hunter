@@ -49,6 +49,35 @@ describe('calibración Fase 6C: de las muestras a la sensibilidad', () => {
     assert.equal(r.recoilSensitivity, 1);
     assert.equal(r.thumbReliable, true);
     assert.equal(r.samples, 0);
+    assert.equal(r.thumbFar, null);
+    assert.equal(r.thumbNear, null);
+  });
+
+  it('el recorrido del pulgar en la calibración fija los umbrales del gatillo', () => {
+    const recorridas: CalibrationSample[] = Array.from({ length: 40 }, (_, i) => ({
+      confidence: 0.9,
+      palmSpeed: 0.9,
+      thumbExtension: 0.6,
+      thumbToIndexRatio: i % 2 ? 0.18 : 0.66,
+    }));
+    const r = computeCalibration(recorridas);
+    assert.ok(r.thumbFar !== null && r.thumbNear !== null);
+    assert.ok(r.thumbFar > r.thumbNear + 0.15, `far=${r.thumbFar} near=${r.thumbNear}`);
+    assert.ok(r.thumbFar >= 0.42 && r.thumbFar <= 0.72);
+    assert.ok(r.thumbNear >= 0.16 && r.thumbNear <= 0.44);
+  });
+
+  it('sin recorrido del pulgar no hay umbrales personales del gatillo', () => {
+    const quieto: CalibrationSample[] = Array.from({ length: 20 }, () => ({
+      confidence: 0.9,
+      palmSpeed: 0.9,
+      thumbExtension: 0.6,
+      thumbToIndexRatio: 0.5,
+    }));
+    const r = computeCalibration(quieto);
+    assert.equal(r.thumbFar, null);
+    assert.equal(r.thumbNear, null);
+    assert.equal(computeCalibration(muestras(0.9, 0.8, 0.9)).thumbFar, null);
   });
 });
 
@@ -63,10 +92,14 @@ describe('effectiveRecoilConfig: la sensibilidad afecta claramente al disparo', 
     assert.equal(alta.signals.microTiron, false);
     assert.equal(baja.signals.gatillo, true);
     assert.equal(baja.signals.microEmpuje, false);
-    // Gatillo: más sensible dispara antes (nearMax mayor) y arma más fácil.
-    assert.ok(alta.gatillo.nearMax > RECOIL_CONFIG.gatillo.nearMax);
-    assert.ok(baja.gatillo.nearMax < RECOIL_CONFIG.gatillo.nearMax);
+    // Gatillo: con sensibilidad alta arma antes y exige menos caída, pero
+    // far/near NUNCA se solapan (hueco >= 0,08) ni minDrop baja de 0,18.
     assert.ok(alta.gatillo.farMin < RECOIL_CONFIG.gatillo.farMin);
+    assert.ok(alta.gatillo.minDrop < RECOIL_CONFIG.gatillo.minDrop);
+    assert.ok(alta.gatillo.farMin - alta.gatillo.nearMax >= 0.08);
+    assert.ok(alta.gatillo.minDrop >= 0.18);
+    assert.ok(baja.gatillo.farMin > RECOIL_CONFIG.gatillo.farMin);
+    assert.ok(baja.gatillo.farMin - baja.gatillo.nearMax >= 0.08);
   });
 
   it('sin pulgar fiable: solo gatillo reforzado; el movimiento nunca dispara', () => {
@@ -83,6 +116,16 @@ describe('effectiveRecoilConfig: la sensibilidad afecta claramente al disparo', 
     assert.equal(RECOIL_CONFIG.microEmpuje.speedUpPerSec, 0.5);
     assert.equal(RECOIL_CONFIG.signals.pulgar, false);
     assert.equal(RECOIL_CONFIG.signals.gatillo, true);
+  });
+
+  it('los umbrales personales del gatillo se sanean con separación garantizada', () => {
+    const s = sanitizeSettings({ gatilloFar: 0.5, gatilloNear: 0.48 });
+    assert.equal(s.gatilloFar, 0.5);
+    assert.equal(s.gatilloNear, 0.38);
+    assert.equal(sanitizeSettings({ gatilloFar: 5 }).gatilloFar, 0.72);
+    assert.equal(sanitizeSettings({}).gatilloFar, null);
+    assert.equal(sanitizeSettings({}).gatilloNear, null);
+    assert.equal(sanitizeSettings({ gatilloFar: 'x' as never }).gatilloFar, null);
   });
 });
 

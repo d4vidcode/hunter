@@ -37,10 +37,10 @@ export function CalibrationScreen({
       ? 'Cargando el detector de manos…'
       : progress >= 1
         ? '¡Gesto detectado! Empezando…'
-        : isPistol
-          ? isArmed
-            ? '¡Así! Mantén la postura…'
-            : 'Gesto detectado, mantén la pistola unos instantes…'
+          : isPistol
+            ? isArmed
+              ? '¡Así! Mantén la pistola y sube/baja el pulgar junto al índice un par de veces…'
+              : 'Gesto detectado, mantén la pistola unos instantes…'
           : 'Muestra tu mano con forma de pistola frente a la cámara';
 
   return (
@@ -61,8 +61,9 @@ export function CalibrationScreen({
         </h1>
         <p className="mt-2 max-w-md text-white/90 drop-shadow">
           Haz el gesto pistola durante <strong>2 segundos</strong>: comprobamos que te detecta bien
-          y medimos la confianza de tu mano y la velocidad natural de tu recoil para ajustar la
-          sensibilidad a tu estilo (se guarda para la próxima vez).
+          y medimos la confianza de tu mano, la velocidad natural de tu recoil y el recorrido de
+          tu pulgar (sube y bájalo junto al índice un par de veces) para ajustar la sensibilidad y
+          el gatillo a tu estilo (se guarda para la próxima vez).
         </p>
       </div>
 

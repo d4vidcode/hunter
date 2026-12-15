@@ -84,16 +84,23 @@ function distancia(a: Punto, b: Punto): number {
   return Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
 }
 
-/** Distancia de un punto al segmento a-b en el plano de imagen (0 si cae sobre él). */
+/** Distancia 3D (x, y, z) de un punto al segmento a-b (0 si cae sobre él). */
 function distanciaPuntoSegmento(p: Punto, a: Punto, b: Punto): number {
   const abx = b.x - a.x;
   const aby = b.y - a.y;
-  const len2 = abx * abx + aby * aby;
+  const abz = (b.z ?? 0) - (a.z ?? 0);
+  const len2 = abx * abx + aby * aby + abz * abz;
   if (len2 === 0) {
-    return Math.hypot(p.x - a.x, p.y - a.y);
+    return distancia(p, a);
   }
-  const t = clamp01(((p.x - a.x) * abx + (p.y - a.y) * aby) / len2);
-  return Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
+  const t = clamp01(
+    ((p.x - a.x) * abx + (p.y - a.y) * aby + ((p.z ?? 0) - (a.z ?? 0)) * abz) / len2,
+  );
+  return Math.hypot(
+    p.x - (a.x + abx * t),
+    p.y - (a.y + aby * t),
+    (p.z ?? 0) - ((a.z ?? 0) + abz * t),
+  );
 }
 
 /** Ángulo 3D en grados formado en `b` por b->a y b->c (180 = recto). */
@@ -325,7 +332,9 @@ export function detectPistolGesture(
   };
   // Rayo de la pistola: el índice completo (nudillo→yema) en 3D.
   const gunRay = computeGunRay(landmarks[5], landmarks[8], { mirror });
-  // Distancia pulgar→segmento del índice normalizada por la palma (sin espejar: es una distancia).
+  // Distancia pulgar→segmento del índice EN 3D normalizada por la palma 3D:
+  // numerador y denominador en el mismo espacio, para que girar la mano al
+  // apuntar (escorzo) no desplome el ratio y dispare sin mover el pulgar.
   const palmLen = distancia(landmarks[0], landmarks[9]);
   const thumbToIndexRatio =
     palmLen > 0 ? distanciaPuntoSegmento(landmarks[4], landmarks[5], landmarks[8]) / palmLen : 0;
@@ -402,7 +411,7 @@ export const RECOIL_CONFIG: RecoilConfig = {
   // solo dispara acercar el pulgar al segmento del índice.
   signals: { pulgar: false, gatillo: true, microEmpuje: false, microTiron: false },
   pulgar: { peakMin: 0.55, downMax: 0.45, windowMs: 450, minDrop: 0.2 },
-  gatillo: { farMin: 0.48, nearMax: 0.4, windowMs: 480, minDrop: 0.18 },
+  gatillo: { farMin: 0.5, nearMax: 0.33, windowMs: 480, minDrop: 0.24 },
   microEmpuje: { speedUpPerSec: 0.5 },
   microTiron: { windowMs: 250, minDisplacement: 0.02, minSpeedPerSec: 0.2 },
 };
@@ -455,6 +464,8 @@ export class RecoilDetector {
   private gatilloArmed = false;
   private gatilloPeakAt = 0;
   private gatilloPeakValue = 0;
+  /** Frames consecutivos con el pulgar ya junto al índice (confirmación anti-jitter). */
+  private gatilloNearStreak = 0;
   private history: RecoilSample[] = [];
 
   constructor(config?: Partial<RecoilConfig>) {
@@ -470,6 +481,7 @@ export class RecoilDetector {
     this.gatilloArmed = false;
     this.gatilloPeakAt = 0;
     this.gatilloPeakValue = 0;
+    this.gatilloNearStreak = 0;
     this.history = [];
   }
 
@@ -513,7 +525,9 @@ export class RecoilDetector {
     }
 
     // Señal A2: gatillo — el pulgar baja junto al índice simulando el martillo
-    // (la distancia pulgar↔índice se acorta de golpe desde lejos).
+    // (la distancia 3D pulgar↔índice se acorta de golpe desde lejos). Exige
+    // DOS frames consecutivos junto al índice: un parpadeo de un solo frame
+    // al mover/girar la mano (jitter de landmarks) no dispara.
     const ratio = sample.thumbToIndexRatio;
     if (ratio !== undefined) {
       if (ratio >= cfg.gatillo.farMin) {
@@ -523,21 +537,30 @@ export class RecoilDetector {
         }
         this.gatilloPeakAt = sample.timestamp;
         this.gatilloPeakValue = Math.max(this.gatilloPeakValue, ratio);
-      } else if (
-        !event &&
-        cfg.signals.gatillo &&
-        this.gatilloArmed &&
-        ratio <= cfg.gatillo.nearMax &&
-        this.gatilloPeakValue - ratio >= cfg.gatillo.minDrop &&
-        sample.timestamp - this.gatilloPeakAt <= cfg.gatillo.windowMs
-      ) {
-        event = {
-          signal: 'gatillo',
-          timestamp: sample.timestamp,
-          velocity,
-          confidence: sample.confidence,
-        };
-        this.gatilloArmed = false;
+        this.gatilloNearStreak = 0;
+      } else if (cfg.signals.gatillo && this.gatilloArmed) {
+        if (sample.timestamp - this.gatilloPeakAt > cfg.gatillo.windowMs) {
+          // La bajada llegó demasiado tarde: hay que volver a alejar el pulgar.
+          this.gatilloArmed = false;
+          this.gatilloNearStreak = 0;
+        } else if (
+          ratio <= cfg.gatillo.nearMax &&
+          this.gatilloPeakValue - ratio >= cfg.gatillo.minDrop
+        ) {
+          this.gatilloNearStreak += 1;
+          if (!event && this.gatilloNearStreak >= 2) {
+            event = {
+              signal: 'gatillo',
+              timestamp: sample.timestamp,
+              velocity,
+              confidence: sample.confidence,
+            };
+            this.gatilloArmed = false;
+            this.gatilloNearStreak = 0;
+          }
+        } else if (ratio > cfg.gatillo.nearMax) {
+          this.gatilloNearStreak = 0;
+        }
       }
     }
 

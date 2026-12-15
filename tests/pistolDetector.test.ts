@@ -238,12 +238,14 @@ describe('RecoilDetector', () => {
     // La extensión cae en picado, pero el pulgar sigue LEJOS del índice: nada.
     assert.equal(det.push(lejos(32, 0.25)), null);
     assert.equal(det.push(lejos(48, 0.25)), null);
-    // Ahora el pulgar se acerca al índice: dispara una sola vez.
-    assert.equal(det.push(cerca(64, 0.25))?.signal, 'gatillo');
-    assert.equal(det.push(cerca(80, 0.25)), null);
+    // Ahora el pulgar se acerca al índice: dispara al segundo frame junto.
+    assert.equal(det.push(cerca(64, 0.25)), null);
+    assert.equal(det.push(cerca(80, 0.25))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(96, 0.25)), null);
     // Rearme al alejar el pulgar y volver a acercarlo.
-    assert.equal(det.push(lejos(96, 0.9)), null);
-    assert.equal(det.push(cerca(112, 0.25))?.signal, 'gatillo');
+    assert.equal(det.push(lejos(112, 0.9)), null);
+    assert.equal(det.push(cerca(128, 0.25)), null);
+    assert.equal(det.push(cerca(144, 0.25))?.signal, 'gatillo');
   });
 
   it('micro-empujón rápido dispara una sola vez por flanco de subida (solo si se activa)', () => {
@@ -300,17 +302,33 @@ describe('RecoilDetector', () => {
     assert.equal(merged.gatillo.windowMs, RECOIL_CONFIG.gatillo.windowMs);
   });
 
-  it('gatillo: bajar el pulgar junto al índice dispara una sola vez', () => {
+  it('gatillo: bajar el pulgar junto al índice dispara una sola vez (2º frame junto)', () => {
     const det = new RecoilDetector();
     const lejos = (t: number) => ({ ...muestra(t, 0.5, 0.3), thumbToIndexRatio: 0.65 });
     const cerca = (t: number) => ({ ...muestra(t, 0.5, 0.3), thumbToIndexRatio: 0.18 });
     assert.equal(det.push(lejos(0)), null);
     assert.equal(det.push(lejos(16)), null);
-    assert.equal(det.push(cerca(32))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(32)), null);
+    assert.equal(det.push(cerca(48))?.signal, 'gatillo');
     // Sigue junto al índice: no repite hasta volver a alejar el pulgar.
-    assert.equal(det.push(cerca(48)), null);
-    assert.equal(det.push(lejos(64)), null);
-    assert.equal(det.push(cerca(80))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(64)), null);
+    assert.equal(det.push(lejos(80)), null);
+    assert.equal(det.push(cerca(96)), null);
+    assert.equal(det.push(cerca(112))?.signal, 'gatillo');
+  });
+
+  it('gatillo: un parpadeo de un frame junto al índice NO dispara (jitter al mover la mano)', () => {
+    const det = new RecoilDetector();
+    const en = (t: number, ratio: number) => ({
+      ...muestra(t, 0.5, 0.3),
+      thumbToIndexRatio: ratio,
+    });
+    assert.equal(det.push(en(0, 0.65)), null);
+    assert.equal(det.push(en(16, 0.65)), null);
+    assert.equal(det.push(en(32, 0.18)), null); // un solo frame junto: jitter
+    assert.equal(det.push(en(48, 0.45)), null); // se aleja: racha reset
+    assert.equal(det.push(en(64, 0.18)), null); // otro frame aislado: tampoco
+    assert.equal(det.push(en(80, 0.5)), null);
   });
 
   it('gatillo: acercar el pulgar despacio no dispara (fuera de ventana)', () => {
@@ -329,21 +347,23 @@ describe('RecoilDetector', () => {
   it('gatillo: funciona aunque la señal de extensión esté desactivada', () => {
     const det = new RecoilDetector({ signals: { pulgar: false } });
     assert.equal(det.push({ ...muestra(0, 0.5, 0.3), thumbToIndexRatio: 0.65 }), null);
+    assert.equal(det.push({ ...muestra(16, 0.5, 0.3), thumbToIndexRatio: 0.18 }), null);
     assert.equal(
-      det.push({ ...muestra(16, 0.5, 0.3), thumbToIndexRatio: 0.18 })?.signal,
+      det.push({ ...muestra(32, 0.5, 0.3), thumbToIndexRatio: 0.18 })?.signal,
       'gatillo',
     );
   });
 
-  it('umbrales permisivos: la extensión sola no dispara; el gatillo 0,60→0,38 sí', () => {
+  it('umbrales permisivos: la extensión sola no dispara; el gatillo 0,60→0,30 sí', () => {
     const soloExtension = new RecoilDetector();
     assert.equal(soloExtension.push(muestra(0, 0.5, 0.62)), null);
     assert.equal(soloExtension.push(muestra(100, 0.5, 0.38)), null);
 
     const porGatillo = new RecoilDetector();
     assert.equal(porGatillo.push({ ...muestra(0, 0.5, 0.3), thumbToIndexRatio: 0.6 }), null);
+    assert.equal(porGatillo.push({ ...muestra(200, 0.5, 0.3), thumbToIndexRatio: 0.3 }), null);
     assert.equal(
-      porGatillo.push({ ...muestra(200, 0.5, 0.3), thumbToIndexRatio: 0.38 })?.signal,
+      porGatillo.push({ ...muestra(216, 0.5, 0.3), thumbToIndexRatio: 0.3 })?.signal,
       'gatillo',
     );
   });

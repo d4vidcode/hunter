@@ -44,6 +44,13 @@ export interface AppSettings {
   dogSkin: DogSkinId;
   /** Modo de control: cámara con mano-pistola o puntero (ratón/táctil, sin cámara ni MediaPipe). */
   controlMode: ControlMode;
+  /**
+   * Umbrales personales del gatillo medidos en la calibración (ratio 3D
+   * pulgar–índice con el pulgar arriba/lejos y abajo/junto al índice);
+   * null = usar los valores por defecto de RECOIL_CONFIG.
+   */
+  gatilloFar: number | null;
+  gatilloNear: number | null;
 }
 
 /** Modos de control seleccionables en la pantalla de inicio. */
@@ -70,6 +77,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reticleSkin: 'clasica',
   dogSkin: 'cobrizo',
   controlMode: 'camara',
+  gatilloFar: null,
+  gatilloNear: null,
 };
 
 export const SETTINGS_STORAGE_KEY = 'mata-patos-ar.settings.v1';
@@ -90,6 +99,11 @@ function numeroSano(valor: unknown, fallback: number): number {
   return typeof valor === 'number' && Number.isFinite(valor) ? valor : fallback;
 }
 
+/** Número acotado o null si no es un número finito (umbrales de gatillo personales). */
+function numeroONull(valor: unknown, min: number, max: number): number | null {
+  return typeof valor === 'number' && Number.isFinite(valor) ? clamp(valor, min, max) : null;
+}
+
 /** Devuelve el id solo si está entre los válidos; si no, el fallback (skins). */
 function idSano<T extends string>(valor: unknown, validos: readonly T[], fallback: T): T {
   return typeof valor === 'string' && (validos as readonly string[]).includes(valor)
@@ -100,6 +114,13 @@ function idSano<T extends string>(valor: unknown, validos: readonly T[], fallbac
 /** Acota un ajuste parcial a los rangos válidos y rellena huecos con los valores por defecto. */
 export function sanitizeSettings(partial: Partial<AppSettings> | null | undefined): AppSettings {
   const p = partial ?? {};
+  const gatilloFar = numeroONull(p.gatilloFar, 0.42, 0.72);
+  const gatilloNearRaw = numeroONull(p.gatilloNear, 0.16, 0.44);
+  // «Cerca» siempre al menos 0,12 por debajo de «lejos» (si no, sin gatillo).
+  const gatilloNear =
+    gatilloFar !== null && gatilloNearRaw !== null && gatilloNearRaw > gatilloFar - 0.12
+      ? Math.round((gatilloFar - 0.12) * 100) / 100
+      : gatilloNearRaw;
   return {
     recoilSensitivity: clamp(
       numeroSano(p.recoilSensitivity, DEFAULT_SETTINGS.recoilSensitivity),
@@ -140,6 +161,8 @@ export function sanitizeSettings(partial: Partial<AppSettings> | null | undefine
     reticleSkin: idSano(p.reticleSkin, RETICLE_SKIN_IDS, DEFAULT_SETTINGS.reticleSkin),
     dogSkin: idSano(p.dogSkin, DOG_SKIN_IDS, DEFAULT_SETTINGS.dogSkin),
     controlMode: idSano(p.controlMode, CONTROL_MODES, DEFAULT_SETTINGS.controlMode),
+    gatilloFar,
+    gatilloNear,
   };
 }
 
@@ -209,6 +232,8 @@ export interface CalibrationSample {
   thumbExtension: number;
   /** Velocidad de la palma en unidades normalizadas/s (hipot de velocity). */
   palmSpeed: number;
+  /** Ratio 3D pulgar–índice del frame (para medir el recorrido del gatillo). */
+  thumbToIndexRatio?: number;
 }
 
 export interface CalibrationResult {
@@ -221,6 +246,13 @@ export interface CalibrationResult {
   palmSpeedP90: number;
   maxThumbExtension: number;
   samples: number;
+  /**
+   * Umbrales personales del gatillo derivados del recorrido del pulgar
+   * durante la calibración (pulgar lejos/arriba → thumbFar, junto al índice
+   * → thumbNear); null si el recorrido observado no fue suficiente.
+   */
+  thumbFar: number | null;
+  thumbNear: number | null;
 }
 
 /** Percentil `p` (0..1) de una lista de números; 0 si está vacía. */
@@ -250,6 +282,8 @@ export function computeCalibration(samples: CalibrationSample[]): CalibrationRes
       palmSpeedP90: 0,
       maxThumbExtension: 0,
       samples: 0,
+      thumbFar: null,
+      thumbNear: null,
     };
   }
   const avgConfidence = samples.reduce((acc, s) => acc + s.confidence, 0) / samples.length;
@@ -273,6 +307,27 @@ export function computeCalibration(samples: CalibrationSample[]): CalibrationRes
     sensibilidad += 0.15;
   }
 
+  // Recorrido personal del gatillo: con el pulgar arriba (p90 del ratio) y
+  // junto al índice (p10) se fijan los dos umbrales de ESTA mano. Solo si el
+  // recorrido observado es claro (spread >= 0,25); si no, valores por defecto.
+  const ratios = samples
+    .map((s) => s.thumbToIndexRatio)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  let thumbFar: number | null = null;
+  let thumbNear: number | null = null;
+  if (ratios.length >= 10) {
+    const p10 = percentil(ratios, 0.1);
+    const spread = percentil(ratios, 0.9) - p10;
+    if (spread >= 0.25) {
+      const far = clamp(p10 + spread * 0.62, 0.42, 0.72);
+      const near = clamp(p10 + spread * 0.3, 0.16, 0.44);
+      if (near <= far - 0.15) {
+        thumbFar = Math.round(far * 100) / 100;
+        thumbNear = Math.round(near * 100) / 100;
+      }
+    }
+  }
+
   return {
     recoilSensitivity: Math.round(clamp(sensibilidad, 0.6, 1.8) * 100) / 100,
     thumbReliable: maxThumbExtension >= 0.5,
@@ -280,6 +335,8 @@ export function computeCalibration(samples: CalibrationSample[]): CalibrationRes
     palmSpeedP90: Math.round(palmSpeedP90 * 100) / 100,
     maxThumbExtension: Math.round(maxThumbExtension * 100) / 100,
     samples: samples.length,
+    thumbFar,
+    thumbNear,
   };
 }
 
@@ -310,12 +367,19 @@ export function effectiveRecoilConfig(
     windowMs: Math.round(cfg.pulgar.windowMs * clamp(s, 0.8, 1.3)),
     minDrop: Math.max(0.08, cfg.pulgar.minDrop / s),
   };
+  const gatilloFarMin = clamp(cfg.gatillo.farMin / Math.sqrt(s), 0.4, 0.6);
   cfg.gatillo = {
-    // Más sensible: basta acercar el pulgar un poco más lejos / disparar antes.
-    farMin: clamp(cfg.gatillo.farMin / s, 0.4, 0.85),
-    nearMax: clamp(cfg.gatillo.nearMax + (s - 1) * 0.1, 0.2, 0.5),
+    // Sensibilidad alta: arma antes (farMin menor) y dispara antes (nearMax
+    // mayor), pero nearMax queda SIEMPRE al menos 0,08 por debajo de farMin
+    // y minDrop nunca baja de 0,18: el ratio debe caer de verdad, así el
+    // jitter al mover la mano no puede disparar solo.
+    farMin: gatilloFarMin,
+    nearMax: Math.min(
+      clamp(cfg.gatillo.nearMax + (s - 1) * 0.07, 0.26, 0.42),
+      gatilloFarMin - 0.08,
+    ),
     windowMs: Math.round(cfg.gatillo.windowMs * clamp(s, 0.8, 1.3)),
-    minDrop: Math.max(0.1, cfg.gatillo.minDrop / s),
+    minDrop: clamp(cfg.gatillo.minDrop / s, 0.18, 0.32),
   };
   cfg.microEmpuje = {
     speedUpPerSec: Math.max(0.08, cfg.microEmpuje.speedUpPerSec / s),
@@ -330,7 +394,10 @@ export function effectiveRecoilConfig(
     // proximidad al índice, solo que con un «cerca» más permisivo.
     cfg.gatillo = {
       ...cfg.gatillo,
-      nearMax: clamp(cfg.gatillo.nearMax + 0.08, 0.2, 0.5),
+      nearMax: Math.min(
+        clamp(cfg.gatillo.nearMax + 0.04, 0.26, 0.42),
+        cfg.gatillo.farMin - 0.08,
+      ),
     };
   }
   return cfg;
