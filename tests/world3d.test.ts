@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createDuck, duck3DOf, type Duck } from '../src/game/duck.ts';
-import { DIFFICULTY_CONFIG, GAME_CONFIG } from '../src/game/config.ts';
+import { createDuck, duck3DOf, updateDuck, type Duck } from '../src/game/duck.ts';
+import {
+  DIFFICULTY_CONFIG,
+  GAME_CONFIG,
+  getProtectedPenalty,
+  isHuntableSpecies,
+  pickSpecies,
+  setGoldenChanceMultiplier,
+  setProtectedPenalty,
+  setSpeciesMultipliers,
+  SPECIES_RULES,
+  SPECIES_SPAWN_WEIGHTS,
+  type Species,
+} from '../src/game/config.ts';
 import {
   ammoForRound,
   ducksForRound,
   ESCAPED_SCORE_PENALTY,
   gameReducer,
+  goldenChanceFor,
   initialGameState,
   requiredHitsForRound,
   type GameState,
@@ -204,13 +217,121 @@ describe('escena sintética: 1 pato y 1 bala', () => {
 });
 
 describe('createDuck con profundidad', () => {
-  it('spawnea entre Z=5 y Z=15 con deriva acotada', () => {
+  it('spawnea entre Z=8 y Z=17 con deriva acotada', () => {
     for (let i = 0; i < 50; i++) {
       const duck = createDuck(i + 1, 0);
       assert.ok(duck.z >= WORLD.duckSpawnZMin && duck.z <= WORLD.duckSpawnZMax, `z=${duck.z}`);
       assert.ok(Math.abs(duck.vz) <= 0.8);
       assert.equal(duck3DOf(duck).radius, WORLD.duckRadius);
     }
+  });
+
+  it('aparece también por los costados, no solo desde el centro-abajo', () => {
+    const desdeIzquierda = createDuck(1, 0, { spawnSide: 'left' });
+    assert.ok(desdeIzquierda.x < 0, `x=${desdeIzquierda.x}`);
+    assert.ok(desdeIzquierda.vx > 0, 'entra volando hacia dentro');
+    const desdeDerecha = createDuck(2, 0, { spawnSide: 'right' });
+    assert.ok(desdeDerecha.x > 1, `x=${desdeDerecha.x}`);
+    assert.ok(desdeDerecha.vx < 0, 'entra volando hacia dentro');
+    const desdeAbajo = createDuck(3, 0, { spawnSide: 'bottom' });
+    assert.ok(desdeAbajo.y > 0.55, `y=${desdeAbajo.y}`);
+    assert.ok(desdeAbajo.vy < 0, 'emerge ascendiendo');
+
+    let laterales = 0;
+    let desdeAbajoCount = 0;
+    for (let i = 0; i < 90; i++) {
+      const duck = createDuck(i + 1, 0);
+      if (duck.x < 0 || duck.x > 1) laterales += 1;
+      if (duck.y > 0.55) desdeAbajoCount += 1;
+    }
+    assert.ok(laterales > 20, `costados en la muestra: ${laterales}/90`);
+    assert.ok(desdeAbajoCount > 10, `desde abajo en la muestra: ${desdeAbajoCount}/90`);
+  });
+
+  it('el de un costado entra sin saltos y acaba dentro de la pantalla', () => {
+    let duck: Duck | null = createDuck(1, 0, { spawnSide: 'left', z: 12 });
+    const xInicial = duck.x;
+    duck = updateDuck(duck, 1 / 60);
+    assert.ok(duck !== null);
+    // Sin clamp instantáneo al borde: avanza desde fuera de pantalla.
+    assert.ok(duck.x > xInicial && duck.x < 0.05, `x tras 1 paso=${duck.x}`);
+    for (let i = 0; i < 300 && duck; i++) {
+      duck = updateDuck(duck, 1 / 60);
+    }
+    assert.ok(duck !== null, 'sigue volando tras 5 s');
+    assert.ok(duck.x > 0.05 && duck.x < 0.95, `x a los 5 s=${duck.x}`);
+    assert.ok(duck.y > 0.05 && duck.y < 0.7, `y a los 5 s=${duck.y}`);
+    assert.ok(Number.isFinite(duck.wobblePhase));
+  });
+
+  it('la velocidad en pantalla crece al acercarse (perspectiva por Z)', () => {
+    const base = createDuck(1, 0, { z: 17 });
+    const lejos = updateDuck({ ...base, vx: base.speed, vy: 0 }, 1 / 60);
+    const cerca = updateDuck({ ...base, z: 8, vx: base.speed, vy: 0 }, 1 / 60);
+    assert.ok(lejos !== null && cerca !== null);
+    const vLejos = Math.hypot(lejos.vx, lejos.vy);
+    const vCerca = Math.hypot(cerca.vx, cerca.vy);
+    assert.ok(vCerca > vLejos * 1.8, `vCerca=${vCerca} vLejos=${vLejos}`);
+  });
+
+  it('especies: solo pato y paloma son abatibles; las protegidas valen 0', () => {
+    for (const species of Object.keys(SPECIES_RULES) as Species[]) {
+      const abatible = species === 'pato' || species === 'paloma';
+      assert.equal(isHuntableSpecies(species), abatible, species);
+      assert.equal(SPECIES_RULES[species].protected, !abatible, species);
+      const duck = createDuck(1, 0, { species });
+      assert.equal(duck.species, species);
+      assert.equal(duck.scoreValue, abatible ? GAME_CONFIG.pointsPerDuck : 0, species);
+    }
+    // El dorado es siempre un pato abatible.
+    const dorado = createDuck(2, 0, { golden: true });
+    assert.equal(dorado.species, 'pato');
+    assert.equal(dorado.scoreValue, GAME_CONFIG.pointsPerDuck * GAME_CONFIG.goldenScoreMultiplier);
+  });
+
+  it('pickSpecies respeta los pesos de config (determinista con random inyectado)', () => {
+    assert.equal(
+      pickSpecies(() => 0),
+      'pato',
+    );
+    assert.equal(
+      pickSpecies(() => 0.645),
+      'condor',
+    );
+    assert.equal(
+      pickSpecies(() => 0.999),
+      'colibri',
+    );
+    // Las abatibles son la inmensa mayoría de apariciones (≥90 % del peso).
+    const total = Object.values(SPECIES_SPAWN_WEIGHTS).reduce((acc, w) => acc + w, 0);
+    const cazables = (Object.entries(SPECIES_SPAWN_WEIGHTS) as Array<[Species, number]>)
+      .filter(([species]) => isHuntableSpecies(species))
+      .reduce((acc, [, w]) => acc + w, 0);
+    assert.ok(cazables / total >= 0.9, `peso cazable=${cazables}/${total}`);
+  });
+
+  it('los ajustes en caliente alteran frecuencias, dorado y penalización (y se pueden resetear)', () => {
+    setSpeciesMultipliers({ pato: 0, paloma: 0, condor: 10 });
+    assert.equal(
+      pickSpecies(() => 0),
+      'condor',
+    );
+    setSpeciesMultipliers(null);
+    assert.equal(
+      pickSpecies(() => 0),
+      'pato',
+    );
+
+    const base = DIFFICULTY_CONFIG.normal.goldenChance;
+    setGoldenChanceMultiplier(2);
+    assert.equal(goldenChanceFor('normal'), Math.min(1, base * 2));
+    setGoldenChanceMultiplier(1);
+    assert.equal(goldenChanceFor('normal'), base);
+
+    setProtectedPenalty(350);
+    assert.equal(getProtectedPenalty(), 350);
+    setProtectedPenalty(GAME_CONFIG.protectedPenalty);
+    assert.equal(getProtectedPenalty(), GAME_CONFIG.protectedPenalty);
   });
 });
 
@@ -227,6 +348,9 @@ describe('integración con el reducer: la bala impacta al llegar', () => {
       vy: 0,
       z: 10,
       vz: 0,
+      golden: false,
+      species: 'pato',
+      scoreValue: GAME_CONFIG.pointsPerDuck,
       spawnTime: base,
     };
     return { estado: { ...iniciado, ducks: [fijo] }, base };
@@ -330,6 +454,7 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
       z: 10,
       vz: 0,
       golden: false,
+      species: 'pato',
       scoreValue: GAME_CONFIG.pointsPerDuck,
       speed: 0,
       spawnTime: base,
@@ -339,6 +464,7 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
         ...iniciado,
         ducks: [fijo],
         ducksToSpawnRemaining: 0,
+        huntableInRound: 1,
         nextDogAt: base + 1e9,
       },
       base,
@@ -411,6 +537,7 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
       ducksToSpawnRemaining: 0,
       ducksInRound: 5,
       requiredHits: 3,
+      huntableInRound: 5,
       hitsInRound: 2,
       escapedInRound: 2,
       shotsInRound: 7,
@@ -423,7 +550,8 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
     assert.equal(actual.round, 1);
     assert.equal(actual.score, 200);
     assert.equal(actual.shotsInRound, 0);
-    assert.equal(actual.requiredHits, 3);
+    // La nueva ronda fija su cupo según las abatibles que aparezcan.
+    assert.equal(actual.requiredHits, requiredHitsForRound(actual.huntableInRound));
   });
 
   it('alcanzar el 60 % avanza de ronda sin perder vida', () => {
@@ -439,6 +567,7 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
       ducksToSpawnRemaining: 0,
       ducksInRound: 5,
       requiredHits: 3,
+      huntableInRound: 5,
       hitsInRound: 3,
       shotsInRound: 9,
       score: 200,
@@ -450,6 +579,80 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
     assert.equal(actual.score, 200);
     assert.equal(actual.shotsInRound, 0);
     assert.equal(actual.ammoPerRound, ammoForRound(ducksForRound(2)));
+  });
+
+  it('sin balas ni balas en vuelo la ronda se cierra en el acto, aunque queden patos por spawnear', () => {
+    const { estado, base } = estadoConPatoFijo();
+    // Última bala de la ronda y patos aún por aparecer.
+    const conUnaBala: GameState = { ...estado, ammoPerRound: 1, ducksToSpawnRemaining: 4 };
+    const disparado = gameReducer(conUnaBala, {
+      type: 'SHOOT',
+      aim: { x: 0.5, y: 0.9 },
+      now: base,
+    });
+    assert.equal(disparado.ammoPerRound, 0);
+    assert.equal(disparado.bullets.length, 1);
+
+    // Mientras la bala vuela la ronda sigue abierta (puede acertar).
+    const enVuelo = gameReducer(disparado, { type: 'TICK', deltaTime: 1 / 60, now: base + 16 });
+    assert.equal(enVuelo.bullets.length, 1);
+    assert.equal(enVuelo.lives, 3);
+    assert.equal(enVuelo.shotsInRound, 1);
+
+    // Al morir la bala se evalúa la ronda: 0 aciertos < 3 exigidos → −1 vida,
+    // misma ronda con la munición repuesta, sin esperar al temporizador.
+    const actual = avanzarHasta(disparado, base, (e) => e.shotsInRound === 0);
+    assert.equal(actual.misses, 1);
+    assert.equal(actual.lives, 2);
+    assert.equal(actual.round, 1);
+    assert.equal(actual.shotsInRound, 0);
+    assert.equal(actual.ammoPerRound, ammoForRound(ducksForRound(1)));
+  });
+
+  it('la paloma sí es abatible y suma como un pato', () => {
+    const { estado, base } = estadoConPatoFijo();
+    const ave = estado.ducks[0];
+    const conPaloma: GameState = {
+      ...estado,
+      ducks: [{ ...ave, species: 'paloma', scoreValue: GAME_CONFIG.pointsPerDuck }],
+      huntableInRound: 1,
+      requiredHits: 1,
+      ducksToSpawnRemaining: 4,
+    };
+    const disparado = gameReducer(conPaloma, {
+      type: 'SHOOT',
+      aim: { x: 0.5, y: 0.35 },
+      now: base,
+    });
+    const actual = avanzarHasta(disparado, base, (e) => e.hits === 1);
+    assert.equal(actual.hits, 1);
+    assert.equal(actual.score, 150);
+  });
+
+  it('alcanzar una protegida no la mata: huye con penalización y cuenta fallo', () => {
+    const { estado, base } = estadoConPatoFijo();
+    const ave = estado.ducks[0];
+    const conCuervo: GameState = {
+      ...estado,
+      ducks: [{ ...ave, species: 'cuervo', scoreValue: 0 }],
+      huntableInRound: 1,
+      requiredHits: 1,
+      ducksToSpawnRemaining: 4,
+      score: 500,
+    };
+    const disparado = gameReducer(conCuervo, {
+      type: 'SHOOT',
+      aim: { x: 0.5, y: 0.35 },
+      now: base,
+    });
+    const actual = avanzarHasta(disparado, base, (e) => e.misses === 1 && e.bullets.length === 0);
+    assert.equal(actual.hits, 0);
+    assert.equal(actual.misses, 1);
+    assert.equal(actual.score, 500 - GAME_CONFIG.protectedPenalty);
+    const cuervo = actual.ducks.find((d) => d.species === 'cuervo');
+    assert.ok(cuervo, 'el cuervo sigue en escena');
+    assert.equal(cuervo.state, 'escaping');
+    assert.ok(actual.effects.some((e) => e.score === -GAME_CONFIG.protectedPenalty));
   });
 });
 

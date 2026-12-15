@@ -93,6 +93,33 @@ export const Hud = memo(function Hud({ hud }: HudProps) {
           </p>
         </div>
       </div>
+
+      {/* Barra inferior NES: paneles cuadrados negros con borde blanco
+          SHOT / HIT / SCORE sobre la tierra. Oculta en pantallas estrechas
+          para no pisar los botones del escenario (la puntuación ya sale
+          arriba a la izquierda). */}
+      <div
+        className="absolute bottom-4 left-1/2 hidden -translate-x-1/2 gap-2 min-[1024px]:flex"
+        role="img"
+        aria-label={`Disparos en la ronda: ${hud.disparosRonda}. Aciertos: ${hud.aciertosRonda} de ${hud.aciertosNecesarios} necesarios. Puntuación: ${hud.puntuacion}`}
+      >
+        <div className="border-2 border-white bg-black px-3 py-1.5 text-center shadow-[4px_4px_0_rgba(0,0,0,0.45)]">
+          <span className="block text-[8px] tracking-widest text-nes-yellow uppercase">Shot</span>
+          <p className="text-base leading-tight tabular-nums">{hud.disparosRonda}</p>
+        </div>
+        <div className="border-2 border-white bg-black px-3 py-1.5 text-center shadow-[4px_4px_0_rgba(0,0,0,0.45)]">
+          <span className="block text-[8px] tracking-widest text-nes-yellow uppercase">Hit</span>
+          <p
+            className={`text-base leading-tight tabular-nums ${hud.aciertosRonda >= hud.aciertosNecesarios && hud.aciertosNecesarios > 0 ? 'text-nes-ui' : ''}`}
+          >
+            {hud.aciertosRonda}/{hud.aciertosNecesarios}
+          </p>
+        </div>
+        <div className="border-2 border-white bg-black px-3 py-1.5 text-center shadow-[4px_4px_0_rgba(0,0,0,0.45)]">
+          <span className="block text-[8px] tracking-widest text-nes-yellow uppercase">Score</span>
+          <p className="text-base leading-tight tabular-nums">{hud.puntuacion}</p>
+        </div>
+      </div>
     </header>
   );
 });

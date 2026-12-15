@@ -105,6 +105,22 @@ describe('persistencia de ajustes (localStorage)', () => {
         leftHanded: true,
         thumbReliable: false,
         calibratedAt: 12345,
+        speciesMultipliers: {
+          pato: 0,
+          condor: 1,
+          cuervo: 3,
+          gallito: 1,
+          aguila: 1,
+          buho: 1,
+          guacamayo: 1,
+          pelicano: 1,
+          ciguena: 1,
+          paloma: 2,
+          carpintero: 1,
+          colibri: 0.5,
+        },
+        goldenChanceMultiplier: 2,
+        protectedPenalty: 350,
       },
       storage,
     );
@@ -116,6 +132,11 @@ describe('persistencia de ajustes (localStorage)', () => {
     assert.equal(cargados.leftHanded, true);
     assert.equal(cargados.thumbReliable, false);
     assert.equal(cargados.calibratedAt, 12345);
+    assert.equal(cargados.speciesMultipliers.pato, 0);
+    assert.equal(cargados.speciesMultipliers.cuervo, 3);
+    assert.equal(cargados.speciesMultipliers.paloma, 2);
+    assert.equal(cargados.goldenChanceMultiplier, 2);
+    assert.equal(cargados.protectedPenalty, 350);
     assert.ok(storage.datos.has(SETTINGS_STORAGE_KEY));
   });
 
@@ -125,11 +146,19 @@ describe('persistencia de ajustes (localStorage)', () => {
       hitRadiusScale: 0.1,
       volume: -3,
       calibratedAt: Number.NaN,
+      speciesMultipliers: { pato: -1, cuervo: 99 },
+      goldenChanceMultiplier: 99,
+      protectedPenalty: -50,
     });
     assert.equal(s.recoilSensitivity, 2);
     assert.equal(s.hitRadiusScale, 0.7);
     assert.equal(s.volume, 0);
     assert.equal(s.calibratedAt, null);
+    assert.equal(s.speciesMultipliers.pato, 0);
+    assert.equal(s.speciesMultipliers.cuervo, 3);
+    assert.equal(s.speciesMultipliers.paloma, 1);
+    assert.equal(s.goldenChanceMultiplier, 3);
+    assert.equal(s.protectedPenalty, 0);
 
     const storage = storageStub();
     storage.datos.set(SETTINGS_STORAGE_KEY, '{esto no es json');

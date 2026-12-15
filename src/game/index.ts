@@ -8,7 +8,7 @@ export {
   GOLDEN_SPEED_MULTIPLIER,
   GOLDEN_SCORE_MULTIPLIER,
 } from './duck';
-export type { Duck, DuckState } from './duck';
+export type { Duck, DuckSpawnSide, DuckState } from './duck';
 export { createDog, dogContainsPoint, updateDog, DOG_PENALTY, DOG_Y } from './dog';
 export type { Dog, DogState } from './dog';
 export {
@@ -43,8 +43,21 @@ export {
   WORLD,
 } from './world3d';
 export type { Duck3D, ScreenPoint, Sphere3D, Vec3 } from './world3d';
-export { DIFFICULTY_CONFIG, GAME_CONFIG } from './config.ts';
-export type { DifficultyParams } from './config.ts';
+export {
+  DIFFICULTY_CONFIG,
+  GAME_CONFIG,
+  getGoldenChanceMultiplier,
+  getProtectedPenalty,
+  isHuntableSpecies,
+  pickSpecies,
+  setGoldenChanceMultiplier,
+  setProtectedPenalty,
+  setSpeciesMultipliers,
+  SPECIES_NAMES,
+  SPECIES_RULES,
+  SPECIES_SPAWN_WEIGHTS,
+} from './config.ts';
+export type { DifficultyParams, Species } from './config.ts';
 export { loadHighscore, saveHighscore } from './highscore';
 export type { Highscore } from './highscore';
 export {
@@ -58,6 +71,7 @@ export {
   drawBullets,
   drawDog,
   drawDucks,
+  drawForegroundGrass,
   drawHitEffects,
   drawScene3D,
   drawWorldDebug,

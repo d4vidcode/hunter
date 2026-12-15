@@ -7,6 +7,11 @@ import {
   WelcomeScreen,
 } from './components';
 import { gameReducer, initialGameState, type Difficulty } from './game/gameState';
+import {
+  setGoldenChanceMultiplier,
+  setProtectedPenalty,
+  setSpeciesMultipliers,
+} from './game/config';
 import { setDuckRadiusScale } from './game/world3d';
 import {
   addLeaderboardEntry,
@@ -80,6 +85,16 @@ export default function App() {
   useEffect(() => {
     setDuckRadiusScale(settings.hitRadiusScale);
   }, [settings.hitRadiusScale]);
+  // Frecuencias de aves y reglas de juego (panel de ajustes) en caliente.
+  useEffect(() => {
+    setSpeciesMultipliers(settings.speciesMultipliers);
+  }, [settings.speciesMultipliers]);
+  useEffect(() => {
+    setGoldenChanceMultiplier(settings.goldenChanceMultiplier);
+  }, [settings.goldenChanceMultiplier]);
+  useEffect(() => {
+    setProtectedPenalty(settings.protectedPenalty);
+  }, [settings.protectedPenalty]);
   const recoilConfig = useMemo(
     () => effectiveRecoilConfig(settings.recoilSensitivity, settings.thumbReliable),
     [settings.recoilSensitivity, settings.thumbReliable],
@@ -489,6 +504,9 @@ export default function App() {
       patosRestantes: gameState.ducksToSpawnRemaining + patosEnEscena,
       tiempoRestante: segundosRestantes,
       sinTiempo: gameState.practice,
+      disparosRonda: gameState.shotsInRound,
+      aciertosRonda: gameState.hitsInRound,
+      aciertosNecesarios: gameState.requiredHits,
     }),
     [
       gameState.score,
@@ -499,6 +517,9 @@ export default function App() {
       patosEnEscena,
       segundosRestantes,
       gameState.practice,
+      gameState.shotsInRound,
+      gameState.hitsInRound,
+      gameState.requiredHits,
     ],
   );
 

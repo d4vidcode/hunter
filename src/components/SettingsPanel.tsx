@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { SPECIES_NAMES, SPECIES_RULES, type Species } from '../game/config';
 import type { AppSettings } from '../settings';
 
 interface SettingsPanelProps {
@@ -11,6 +12,8 @@ interface SettingsPanelProps {
 
 const FOCO =
   'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200/90 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900';
+
+const ESPECIES = Object.keys(SPECIES_RULES) as Species[];
 
 /**
  * Panel de ajustes (Fase 6C, tecla S): sensibilidad de recoil, facilidad de
@@ -35,7 +38,7 @@ export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: Se
       aria-label="Ajustes del juego"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
     >
-      <div className="w-full max-w-md rounded-3xl bg-neutral-900 px-6 py-6 text-white shadow-2xl">
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-neutral-900 px-6 py-6 text-white shadow-2xl">
         <div className="flex items-center justify-between">
           <h2 className="text-2xl font-black tracking-wide">⚙ AJUSTES</h2>
           <button
@@ -145,6 +148,99 @@ export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: Se
           <p className="-mt-3 text-xs text-white/60">
             Invierte el espejado del apuntado para jugar con la mano izquierda.
           </p>
+
+          <div>
+            <h3 className="font-black tracking-wide">FRECUENCIA DE AVES</h3>
+            <p className="mt-1 text-xs text-white/60">
+              Multiplica la probabilidad de aparición de cada especie (100 % = base). 0 % = no
+              aparece. Solo el pato y la paloma se pueden abatir.
+            </p>
+            <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+              {ESPECIES.map((species) => (
+                <div key={species}>
+                  <label
+                    htmlFor={`ajuste-ave-${species}`}
+                    className="flex items-baseline justify-between text-sm font-bold"
+                  >
+                    <span>
+                      {SPECIES_NAMES[species]}
+                      {SPECIES_RULES[species].protected && (
+                        <span className="ml-1 text-xs font-normal text-red-300">(protegida)</span>
+                      )}
+                    </span>
+                    <span className="tabular-nums text-amber-300">
+                      {Math.round(settings.speciesMultipliers[species] * 100)}%
+                    </span>
+                  </label>
+                  <input
+                    id={`ajuste-ave-${species}`}
+                    type="range"
+                    min={0}
+                    max={3}
+                    step={0.05}
+                    value={settings.speciesMultipliers[species]}
+                    onChange={(e) =>
+                      onChange({
+                        speciesMultipliers: {
+                          ...settings.speciesMultipliers,
+                          [species]: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="mt-1 w-full cursor-pointer accent-amber-400"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="ajuste-dorado"
+              className="flex items-baseline justify-between font-bold"
+            >
+              <span>Aves doradas</span>
+              <span className="tabular-nums text-amber-300">
+                ×{settings.goldenChanceMultiplier.toFixed(2)}
+              </span>
+            </label>
+            <input
+              id="ajuste-dorado"
+              type="range"
+              min={0}
+              max={3}
+              step={0.1}
+              value={settings.goldenChanceMultiplier}
+              onChange={(e) => onChange({ goldenChanceMultiplier: Number(e.target.value) })}
+              className="mt-1 w-full cursor-pointer accent-amber-400"
+            />
+            <p className="text-xs text-white/60">
+              Multiplica la probabilidad del pato dorado (×5 puntos). 0 = nunca aparece.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="ajuste-protegida"
+              className="flex items-baseline justify-between font-bold"
+            >
+              <span>Penalización por protegida</span>
+              <span className="tabular-nums text-amber-300">{settings.protectedPenalty} pts</span>
+            </label>
+            <input
+              id="ajuste-protegida"
+              type="range"
+              min={0}
+              max={500}
+              step={25}
+              value={settings.protectedPenalty}
+              onChange={(e) => onChange({ protectedPenalty: Number(e.target.value) })}
+              className="mt-1 w-full cursor-pointer accent-amber-400"
+            />
+            <p className="text-xs text-white/60">
+              Puntos que resta alcanzar a un ave protegida (huye, no muere).
+            </p>
+          </div>
         </div>
 
         <p className="mt-6 rounded-2xl bg-black/40 px-4 py-3 text-sm text-white/85">

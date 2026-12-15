@@ -14,6 +14,12 @@ export interface HudState {
   tiempoRestante: number;
   /** Modo práctica: sin límite de tiempo (el HUD muestra ∞). */
   sinTiempo?: boolean;
+  /** Disparos efectuados en la ronda (panel inferior SHOT). */
+  disparosRonda: number;
+  /** Aciertos de pato en la ronda (panel inferior HIT). */
+  aciertosRonda: number;
+  /** Aciertos mínimos para superar la ronda (panel inferior HIT, denominador). */
+  aciertosNecesarios: number;
 }
 
 /** Banner central de transición entre rondas (Fase 7). */

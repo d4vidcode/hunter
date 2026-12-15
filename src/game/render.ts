@@ -82,6 +82,27 @@ function generarMotas(): Speckle[] {
 const BRIZNAS = generarBriznas();
 const MOTAS = generarMotas();
 
+interface Tuft {
+  x: number;
+  alto: number;
+  oscura: boolean;
+  inclinacion: number;
+}
+
+/** Matas de hierba del horizonte (detrás del perro), semilla fija. */
+function generarMatas(cantidad: number, semilla: number, altoBase: number): Tuft[] {
+  const rand = mulberry32(semilla);
+  return Array.from({ length: cantidad }, () => ({
+    x: rand() * 320,
+    alto: altoBase + rand() * altoBase,
+    oscura: rand() < 0.55,
+    inclinacion: (rand() - 0.5) * 4,
+  }));
+}
+
+const MATAS_HORIZONTE = generarMatas(64, 0x77a1b2, 8);
+const MATAS_PRIMER_PLANO = generarMatas(90, 0x334455, 9);
+
 /**
  * Fondo NES de 3 franjas planas y opacas (R1): cielo 65%, césped 15% con
  * briznas en su borde superior y tierra 20% con motas. Sin gradientes ni
@@ -132,120 +153,165 @@ export function drawScene3D(ctx: CanvasRenderingContext2D): void {
       px(mota.h * escalaY),
     );
   }
+
+  // Arbustos bajos apoyados en el horizonte (copas con sombra abajo-derecha).
+  const arbusto = (cx: number, ancho: number, alto: number): void => {
+    const copas: Array<[number, number, number]> = [
+      [-0.3, -0.5, 0.3],
+      [0, -0.75, 0.36],
+      [0.3, -0.5, 0.3],
+      [0, -0.42, 0.44],
+    ];
+    for (const [desplazX, desplazY, radio] of copas) {
+      ctx.beginPath();
+      ctx.ellipse(
+        cx + desplazX * ancho + 2 * escalaX,
+        cieloH + desplazY * alto + 3 * escalaY,
+        radio * ancho,
+        radio * alto * 1.15,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fillStyle = NES_PALETTE.grassDark;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(
+        cx + desplazX * ancho,
+        cieloH + desplazY * alto,
+        radio * ancho,
+        radio * alto * 1.15,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fillStyle = NES_PALETTE.grass;
+      ctx.fill();
+    }
+  };
+  arbusto(width * 0.055, width * 0.13, height * 0.085);
+  arbusto(width * 0.905, width * 0.15, height * 0.095);
+  arbusto(width * 0.5, width * 0.1, height * 0.06);
+
+  // Árbol de la izquierda: tronco con ramas y copa de círculos sombreados.
+  const arbolX = width * 0.115;
+  const troncoAlto = height * 0.21;
+  ctx.fillStyle = NES_PALETTE.trunk;
+  ctx.fillRect(arbolX - px(width * 0.008), cieloH - troncoAlto, px(width * 0.016), troncoAlto);
+  ctx.strokeStyle = NES_PALETTE.trunk;
+  ctx.lineWidth = px(2.5 * escalaX);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(arbolX, cieloH - troncoAlto * 0.72);
+  ctx.lineTo(arbolX - width * 0.035, cieloH - troncoAlto * 1.12);
+  ctx.moveTo(arbolX, cieloH - troncoAlto * 0.8);
+  ctx.lineTo(arbolX + width * 0.032, cieloH - troncoAlto * 1.18);
+  ctx.stroke();
+  const copa: Array<[number, number, number]> = [
+    [-17, -78, 20],
+    [-2, -92, 26],
+    [15, -80, 21],
+    [-9, -66, 22],
+    [11, -64, 18],
+  ];
+  for (const [dx, dy, radio] of copa) {
+    ctx.beginPath();
+    ctx.ellipse(
+      arbolX + (dx + 2) * escalaX,
+      cieloH + (dy + 3) * escalaY,
+      radio * escalaX,
+      radio * escalaY,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fillStyle = NES_PALETTE.grassDark;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(
+      arbolX + dx * escalaX,
+      cieloH + dy * escalaY,
+      radio * escalaX,
+      radio * escalaY,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fillStyle = NES_PALETTE.grass;
+    ctx.fill();
+  }
+
+  // Matas de hierba del horizonte: abanicos de 3 briznas verticales.
+  for (const mata of MATAS_HORIZONTE) {
+    ctx.fillStyle = mata.oscura ? NES_PALETTE.grassDark : NES_PALETTE.grass;
+    const baseX = Math.round(mata.x * escalaX);
+    for (const desplazamiento of [-2, 0, 2]) {
+      const altoMata = mata.alto * escalaY * (desplazamiento === 0 ? 1 : 0.72);
+      ctx.fillRect(
+        baseX + Math.round((desplazamiento + mata.inclinacion * 0.3) * escalaX),
+        Math.round(cieloH - altoMata),
+        px(escalaX),
+        px(altoMata),
+      );
+    }
+  }
 }
 
 /**
- * Paleta de cada variante de pato (brief §5 + dorado). El sombreado se hace
- * con veladuras blancas/negras sobre estos colores planos de la paleta NES.
+ * Hierba en primer plano (se dibuja DESPUÉS del perro): matas altas y
+ * deterministas en la franja de tierra que tapan las patas del perro al
+ * pasar, como en la referencia (el perro se esconde entre la hierba).
  */
-interface DuckPalette {
-  head: string;
-  body: string;
-  belly: string;
-  wing: string;
-  speculum: string;
-  tail: string;
-  bill: string;
-  billDark: string;
-  /** Parche oscuro sobre la cabeza (variante C), o null. */
-  cap: string | null;
-  /** Dibujo oscuro sobre el lomo (variantes B/C), o null. */
-  back: string | null;
+export function drawForegroundGrass(ctx: CanvasRenderingContext2D): void {
+  const { width, height } = ctx.canvas;
+  const escalaX = width / 320;
+  const escalaY = height / 240;
+  const px = (v: number) => Math.max(1, Math.round(v));
+  const raizY = Math.round(height * 0.865);
+  for (const mata of MATAS_PRIMER_PLANO) {
+    ctx.fillStyle = mata.oscura ? NES_PALETTE.grassDark : NES_PALETTE.grass;
+    const baseX = Math.round(mata.x * escalaX);
+    for (const desplazamiento of [-2, 0, 2]) {
+      const altoMata = mata.alto * escalaY * (desplazamiento === 0 ? 1 : 0.72);
+      ctx.fillRect(
+        baseX + Math.round((desplazamiento + mata.inclinacion * 0.3) * escalaX),
+        Math.round(raizY - altoMata),
+        px(escalaX),
+        px(altoMata),
+      );
+    }
+  }
 }
 
-const DUCK_PALETTES: DuckPalette[] = [
-  // A: ánade real — cabeza verde, cuerpo negro con blanco, pico naranja.
-  {
-    head: '#00A800',
-    body: '#000000',
-    belly: '#FFFFFF',
-    wing: '#000000',
-    speculum: '#FFFFFF',
-    tail: '#000000',
-    bill: '#F8B800',
-    billDark: '#A82800',
-    cap: null,
-    back: null,
-  },
-  // B: azul violáceo con alas extendidas y lomo oscuro.
-  {
-    head: '#0058F8',
-    body: '#0058F8',
-    belly: '#FFFFFF',
-    wing: '#0058F8',
-    speculum: '#000000',
-    tail: '#0058F8',
-    bill: '#F8B800',
-    billDark: '#A82800',
-    cap: null,
-    back: '#000000',
-  },
-  // C: blanco y negro tipo ánade, pico amarillo.
-  {
-    head: '#FFFFFF',
-    body: '#FFFFFF',
-    belly: '#FFFFFF',
-    wing: '#000000',
-    speculum: '#FFFFFF',
-    tail: '#000000',
-    bill: '#F8B800',
-    billDark: '#A82800',
-    cap: '#000000',
-    back: '#000000',
-  },
-];
-
-const GOLDEN_DUCK_PALETTE: DuckPalette = {
-  head: '#F8B800',
-  body: '#F8B800',
-  belly: '#F8B800',
-  wing: '#A82800',
-  speculum: '#D82800',
-  tail: '#A82800',
-  bill: '#D82800',
-  billDark: '#A82800',
-  cap: null,
-  back: null,
-};
+/** Las aves viven en su propio módulo (sprites en pixel art). */
+export { drawDucks } from '../sprites/birds.ts';
 
 /**
- * Pato detallado de perfil (mirando a la derecha) dibujado por código en un
- * espacio de 100×~50 unidades: cola en abanico, ala lejana y cercana por
- * capas con plumas y punta oscura, pecho blanco, anillo del cuello, cabeza
- * con brillo, pico en dos tonos con fosa nasal y ojo con punto de luz
- * (o en X si está abatido). `flap` ∈ [-1, 1] anima el aleteo.
+ * Perro risueño (Fase 9 + sprite NES por código): cruza el suelo con rebote
+ * y patas animadas; si le han disparado, se ríe con bocadillo «¡JAJA!» antes
+ * de huir. Dibujado de perfil mirando a la derecha y espejado según `vx`.
  */
-function drawDuckSprite(
-  ctx: CanvasRenderingContext2D,
-  ancho: number,
-  paleta: DuckPalette,
-  flap: number,
-  hit: boolean,
-): void {
+export function drawDog(ctx: CanvasRenderingContext2D, dog: Dog | null, now: number): void {
+  if (!dog) {
+    return;
+  }
+  const { width, height } = ctx.canvas;
+  const rebote = dog.state === 'walking' ? Math.abs(Math.sin(now / 160)) * height * 0.012 : 0;
+  const x = dog.x * width;
+  const y = dog.y * height - rebote;
+  const ancho = Math.max(34, width * 0.15);
   const u = ancho / 100;
+
   const elipse = (
-    x: number,
-    y: number,
+    cx: number,
+    cy: number,
     rx: number,
     ry: number,
     rot: number,
     fill: string,
   ): void => {
     ctx.beginPath();
-    ctx.ellipse(x * u, y * u, rx * u, ry * u, rot, 0, Math.PI * 2);
-    ctx.fillStyle = fill;
-    ctx.fill();
-  };
-  const poli = (pts: Array<[number, number]>, fill: string): void => {
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => {
-      if (i === 0) {
-        ctx.moveTo(x * u, y * u);
-      } else {
-        ctx.lineTo(x * u, y * u);
-      }
-    });
-    ctx.closePath();
+    ctx.ellipse(cx * u, cy * u, rx * u, ry * u, rot, 0, Math.PI * 2);
     ctx.fillStyle = fill;
     ctx.fill();
   };
@@ -262,216 +328,133 @@ function drawDuckSprite(
     ctx.lineTo(x2 * u, y2 * u);
     ctx.strokeStyle = color;
     ctx.lineWidth = lw * u;
+    ctx.lineCap = 'round';
     ctx.stroke();
   };
+  const poli = (pts: Array<[number, number]>, fill: string): void => {
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => {
+      if (i === 0) {
+        ctx.moveTo(px * u, py * u);
+      } else {
+        ctx.lineTo(px * u, py * u);
+      }
+    });
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
 
-  // Ala lejana (detrás del cuerpo, semitransparente y retrasada).
-  ctx.save();
-  ctx.globalAlpha = 0.55;
-  ctx.translate(-2 * u, -6 * u);
-  ctx.rotate(0.3 + flap * 0.55);
-  elipse(-24, -4, 26, 9, -0.12, paleta.wing);
-  elipse(-42, -5, 9, 5, -0.12, 'rgba(0, 0, 0, 0.6)');
-  ctx.restore();
-  ctx.globalAlpha = 1;
-
-  // Cola en abanico de tres plumas.
-  poli(
-    [
-      [-28, -6],
-      [-52, -14],
-      [-47, -3],
-      [-54, 1],
-      [-45, 6],
-      [-50, 13],
-      [-28, 10],
-    ],
-    paleta.tail,
-  );
-
-  // Cuerpo: lomo, dibujo del lomo si lo hay, vientre y pecho blancos.
-  elipse(0, 1, 34, 19, -0.06, paleta.body);
-  if (paleta.back) {
-    elipse(-6, -7, 22, 9, -0.1, paleta.back);
-  }
-  elipse(7, 7, 25, 11.5, 0.05, paleta.belly);
-  elipse(22, 0, 13, 12, 0, paleta.belly);
-
-  // Cuello y anillo blanco.
-  poli(
-    [
-      [16, -12],
-      [32, -22],
-      [37, -6],
-      [23, 3],
-    ],
-    paleta.head,
-  );
-  poli(
-    [
-      [21, -1],
-      [28, -11],
-      [34, -5],
-      [27, 5],
-    ],
-    '#FFFFFF',
-  );
-
-  // Cabeza con parche si lo hay y brillo superior.
-  elipse(34, -16, 13, 12.5, 0, paleta.head);
-  if (paleta.cap) {
-    elipse(34, -21, 8, 4.5, -0.2, paleta.cap);
-  }
-  elipse(30, -21, 6, 3, -0.4, 'rgba(255, 255, 255, 0.25)');
-
-  // Pico en dos tonos: culmen naranja, borde inferior oscuro, fosa nasal.
-  poli(
-    [
-      [44, -20],
-      [63, -15],
-      [61, -11],
-      [45, -12],
-    ],
-    paleta.bill,
-  );
-  poli(
-    [
-      [45, -12],
-      [61, -11],
-      [47, -8],
-    ],
-    paleta.billDark,
-  );
-  linea(46, -12, 60, -11.5, 'rgba(0, 0, 0, 0.45)', 1.2);
-  elipse(51, -16, 2.2, 1.2, 0, 'rgba(0, 0, 0, 0.55)');
-
-  // Ojo: punto de luz en vuelo; X si está abatido.
-  if (hit) {
-    linea(34.5, -22, 39.5, -17, '#000000', 1.8);
-    linea(34.5, -17, 39.5, -22, '#000000', 1.8);
-  } else {
-    elipse(37, -19, 3, 3, 0, '#000000');
-    elipse(38.1, -20.1, 1.1, 1.1, 0, '#FFFFFF');
-  }
-
-  // Ala cercana por capas: pluma principal, capa de plumas claras,
-  // separación entre primarias, espejuelo y punta oscura.
-  ctx.save();
-  ctx.translate(-6 * u, -4 * u);
-  ctx.rotate(0.18 + flap * 0.72);
-  ctx.beginPath();
-  ctx.moveTo(2 * u, 0);
-  ctx.quadraticCurveTo(-18 * u, -13 * u, -44 * u, -7 * u);
-  ctx.quadraticCurveTo(-47 * u, 0, -26 * u, 5 * u);
-  ctx.quadraticCurveTo(-10 * u, 8 * u, 2 * u, 0);
-  ctx.fillStyle = paleta.wing;
-  ctx.fill();
-  elipse(-20, -1, 17, 6, -0.08, 'rgba(255, 255, 255, 0.28)');
-  linea(-12, -4, -38, -6, 'rgba(0, 0, 0, 0.35)', 1);
-  linea(-12, 1, -36, 0, 'rgba(0, 0, 0, 0.35)', 1);
-  elipse(-36, -3.5, 8, 3.2, -0.1, paleta.speculum);
-  poli(
-    [
-      [-44, -7],
-      [-50, -4],
-      [-44, 1],
-    ],
-    'rgba(0, 0, 0, 0.65)',
-  );
-  ctx.restore();
-
-  // Patas traseras recogidas bajo el vientre, con dedos.
-  ctx.lineCap = 'round';
-  linea(-4, 15, -16, 19, paleta.bill, 2.6);
-  linea(-1, 16, -11, 22, paleta.bill, 2.6);
-  linea(-16, 19, -20, 17, paleta.bill, 1.6);
-  linea(-11, 22, -15, 24, paleta.bill, 1.6);
-}
-
-/**
- * Render del pato: sprite detallado por código (3 variantes de color según
- * el id + dorado), aleteo continuo con las dos alas (más rápido al escapar),
- * leve inclinación según la velocidad vertical y balanceo al batir. Se
- * espeja según la dirección de vuelo. El tamaño depende de la profundidad
- * Z y del ancho del canvas (relativo, válido a cualquier resolución).
- */
-export function drawDucks(ctx: CanvasRenderingContext2D, ducks: Duck[], now: number): void {
-  const { width, height } = ctx.canvas;
-
-  for (const duck of ducks) {
-    // Profundidad real (Z): lo cercano se ve grande y lo lejano, chico.
-    const escalaProfundidad = scaleAtZ(duck.z);
-    const periodoAleteo = duck.state === 'escaping' ? 110 : 170;
-    const fase = ((now + duck.id * 97) / periodoAleteo) * Math.PI;
-    const hit = duck.state === 'hit';
-    const flap = hit ? 1 : Math.sin(fase);
-    // Tamaño relativo al ancho del canvas (resolución adaptativa).
-    const ancho = Math.max(20, width * 0.13) * escalaProfundidad;
-    const paleta = duck.golden ? GOLDEN_DUCK_PALETTE : DUCK_PALETTES[((duck.id % 3) + 3) % 3];
-
-    ctx.save();
-    ctx.translate(duck.x * width, duck.y * height);
-    if (hit) {
-      ctx.rotate(0.7);
-      ctx.globalAlpha = 0.85;
-    } else {
-      // Inclinación suave siguiendo el ascenso/descenso del vuelo.
-      ctx.rotate(Math.max(-0.35, Math.min(0.35, duck.vy * 0.9)));
-    }
-    // El sprite mira a la derecha: espejar si vuela a la izquierda.
-    ctx.scale(duck.vx >= 0 ? 1 : -1, 1);
-    // Balanceo vertical acompasado con el aleteo.
-    ctx.translate(0, Math.sin(fase) * ancho * 0.02);
-    drawDuckSprite(ctx, ancho, paleta, flap, hit);
-    if (duck.golden) {
-      ctx.beginPath();
-      ctx.arc(0, 0, ancho * 0.62, 0, Math.PI * 2);
-      ctx.strokeStyle = NES_PALETTE.yellow;
-      ctx.lineWidth = Math.max(2, width * 0.004);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-}
-
-/**
- * Perro risueño (Fase 9): cruza el suelo con rebote al caminar; si le han
- * disparado, se ríe con bocadillo «¡JAJA!» antes de huir.
- */
-export function drawDog(ctx: CanvasRenderingContext2D, dog: Dog | null, now: number): void {
-  if (!dog) {
-    return;
-  }
-  const { width, height } = ctx.canvas;
-  const fontSize = Math.max(40, width * 0.085);
-  const rebote = dog.state === 'walking' ? Math.abs(Math.sin(now / 160)) * height * 0.012 : 0;
-  const x = dog.x * width;
-  const y = dog.y * height - rebote;
+  const oscuro = '#6B3400';
+  const claro = '#E8B088';
+  const fasePatas = dog.state === 'fleeing' ? now / 55 : now / 140;
+  const zancada =
+    dog.state === 'laughing' ? 0 : Math.sin(fasePatas) * (dog.state === 'fleeing' ? 14 : 9);
 
   ctx.save();
   ctx.translate(x, y);
   if (dog.state === 'laughing') {
     ctx.rotate(Math.sin(now / 40) * 0.06);
+    ctx.translate(0, Math.sin(now / 40) * u * 2);
   }
-  // El emoji 🐕 mira a la izquierda: espejar si avanza a la derecha.
-  ctx.scale(dog.vx >= 0 ? -1 : 1, 1);
-  ctx.font = `${fontSize}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(dog.state === 'laughing' ? '🐶' : '🐕', 0, 0);
+  if (dog.state === 'fleeing') {
+    ctx.rotate(0.08);
+  }
+  ctx.scale(dog.vx >= 0 ? 1 : -1, 1);
+
+  // Patas lejanas (más oscuras, zancada contraria).
+  linea(-26, 10, -26 - zancada, 32, oscuro, 7);
+  linea(24, 10, 24 + zancada, 32, oscuro, 7);
+
+  // Cola alzada y curvada, con la punta oscura.
+  linea(-34, -6, -48, -20, NES_PALETTE.dog, 8);
+  linea(-48, -20, -45, -31, NES_PALETTE.dog, 7);
+  elipse(-45, -31, 4, 5, 0.4, oscuro);
+
+  // Cuerpo y vientre claro, con un parche oscuro en el lomo.
+  elipse(0, 0, 38, 19, -0.04, NES_PALETTE.dog);
+  elipse(-12, -6, 11, 7, -0.2, 'rgba(107, 52, 0, 0.45)');
+  elipse(4, 8, 26, 10, 0.03, claro);
+
+  // Patas cercanas con zancada y patas oscuras al final.
+  linea(-24, 12, -24 + zancada, 32, NES_PALETTE.dog, 7.5);
+  linea(24, 12, 24 - zancada, 32, NES_PALETTE.dog, 7.5);
+  elipse(-24 + zancada, 33, 6, 3.5, 0, oscuro);
+  elipse(24 - zancada, 33, 6, 3.5, 0, oscuro);
+
+  // Collar rojo en el cuello.
+  poli(
+    [
+      [26, -22],
+      [36, -18],
+      [34, 4],
+      [24, 0],
+    ],
+    NES_PALETTE.red,
+  );
+
+  // Cabeza: cráneo, mejilla clara, hocico y nariz negra.
+  elipse(38, -15, 19, 16, 0, NES_PALETTE.dog);
+  elipse(45, -7, 11, 8, 0, claro);
+  elipse(56, -12, 13, 9, -0.08, claro);
+  elipse(67, -15, 5, 4, 0, NES_PALETTE.black);
+
+  // Oreja caída oscura sobre el cráneo.
+  elipse(27, -18, 7, 14, 0.45, oscuro);
+
+  if (dog.state === 'laughing') {
+    // Ojo cerrado en carcajada y boca abierta con lengua fuera.
+    ctx.beginPath();
+    ctx.arc(42 * u, -19 * u, 5 * u, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.strokeStyle = NES_PALETTE.black;
+    ctx.lineWidth = 2.4 * u;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    elipse(56, -4, 8, 6, -0.15, NES_PALETTE.black);
+    elipse(58, -1, 5, 3.5, -0.15, '#F87858');
+    linea(50, -10, 62, -11, oscuro, 2);
+  } else if (dog.state === 'fleeing') {
+    // Ojo blanco alarmado y hocico en «o».
+    elipse(43, -19, 5, 5.5, 0, '#FFFFFF');
+    elipse(44, -19, 2.6, 2.6, 0, NES_PALETTE.black);
+    elipse(60, -6, 3.5, 4.5, 0, NES_PALETTE.black);
+  } else {
+    // Ojo atento con brillo y sonrisa tranquila.
+    elipse(42, -20, 3.2, 3.2, 0, NES_PALETTE.black);
+    elipse(43.2, -21.2, 1.1, 1.1, 0, '#FFFFFF');
+    linea(50, -7, 62, -9, oscuro, 2.2);
+  }
+
   ctx.restore();
 
   if (dog.state === 'laughing') {
     const texto = '¡JAJA!';
-    ctx.font = `900 ${Math.max(14, width * 0.02)}px system-ui, sans-serif`;
+    const tamLetra = Math.max(10, width * 0.018);
+    ctx.font = `${tamLetra}px "Press Start 2P", monospace`;
     const anchoTexto = ctx.measureText(texto).width;
-    const altoTexto = Math.max(22, width * 0.03);
-    const yBurbuja = y - fontSize * 1.15;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    const altoTexto = Math.max(20, width * 0.032);
+    const yBurbuja = y - ancho * 0.66;
+    const xBurbuja = x - anchoTexto / 2 - 10;
+    const borde = Math.max(2, width * 0.003);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = NES_PALETTE.black;
+    ctx.lineWidth = borde;
     ctx.beginPath();
-    ctx.rect(x - anchoTexto / 2 - 10, yBurbuja - altoTexto / 2, anchoTexto + 20, altoTexto);
+    ctx.rect(xBurbuja, yBurbuja - altoTexto / 2, anchoTexto + 20, altoTexto);
     ctx.fill();
-    ctx.fillStyle = '#7c2d12';
+    ctx.stroke();
+    // Rabillo del bocadillo hacia la cabeza del perro.
+    const cabezaX = x + (dog.vx >= 0 ? ancho * 0.38 : -ancho * 0.38);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    const xRabillo = Math.min(Math.max(cabezaX, xBurbuja + 6), xBurbuja + anchoTexto + 14);
+    ctx.moveTo(xRabillo - 7, yBurbuja + altoTexto / 2 - 1);
+    ctx.lineTo(xRabillo + 7, yBurbuja + altoTexto / 2 - 1);
+    ctx.lineTo(cabezaX, yBurbuja + altoTexto / 2 + altoTexto * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = NES_PALETTE.black;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(texto, x, yBurbuja + 1);

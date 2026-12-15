@@ -1,3 +1,4 @@
+import { GAME_CONFIG, SPECIES_RULES, type Species } from './game/config.ts';
 import { mergeRecoilConfig, RECOIL_CONFIG, type RecoilConfig } from './vision/pistolDetector.ts';
 
 /**
@@ -24,6 +25,18 @@ export interface AppSettings {
   thumbReliable: boolean;
   /** Instante (ms) de la última calibración aplicada; null si nunca se calibró. */
   calibratedAt: number | null;
+  /** Multiplicador de frecuencia de aparición por especie [0, 3] (1 = peso base). */
+  speciesMultipliers: Record<Species, number>;
+  /** Multiplicador [0, 3] sobre la probabilidad base de ave dorada. */
+  goldenChanceMultiplier: number;
+  /** Penalización por alcanzar una protegida [0, 500] puntos. */
+  protectedPenalty: number;
+}
+
+function todosLosMultiplicadores(): Record<Species, number> {
+  return Object.fromEntries(
+    (Object.keys(SPECIES_RULES) as Species[]).map((species) => [species, 1]),
+  ) as Record<Species, number>;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -34,6 +47,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   leftHanded: false,
   thumbReliable: true,
   calibratedAt: null,
+  speciesMultipliers: todosLosMultiplicadores(),
+  goldenChanceMultiplier: 1,
+  protectedPenalty: GAME_CONFIG.protectedPenalty,
 };
 
 export const SETTINGS_STORAGE_KEY = 'mata-patos-ar.settings.v1';
@@ -42,6 +58,8 @@ const RANGES = {
   recoilSensitivity: [0.5, 2],
   hitRadiusScale: [0.7, 1.8],
   volume: [0, 1],
+  goldenChanceMultiplier: [0, 3],
+  protectedPenalty: [0, 500],
 } as const;
 
 function clamp(value: number, min: number, max: number): number {
@@ -79,7 +97,32 @@ export function sanitizeSettings(partial: Partial<AppSettings> | null | undefine
       typeof p.calibratedAt === 'number' && Number.isFinite(p.calibratedAt)
         ? p.calibratedAt
         : DEFAULT_SETTINGS.calibratedAt,
+    speciesMultipliers: saneMultiplicadoresEspecies(p.speciesMultipliers),
+    goldenChanceMultiplier: clamp(
+      numeroSano(p.goldenChanceMultiplier, DEFAULT_SETTINGS.goldenChanceMultiplier),
+      RANGES.goldenChanceMultiplier[0],
+      RANGES.goldenChanceMultiplier[1],
+    ),
+    protectedPenalty: Math.round(
+      clamp(
+        numeroSano(p.protectedPenalty, DEFAULT_SETTINGS.protectedPenalty),
+        RANGES.protectedPenalty[0],
+        RANGES.protectedPenalty[1],
+      ),
+    ),
   };
+}
+
+/** Sanea los multiplicadores por especie [0, 3]; ausentes/inválidos = 1 (base). */
+function saneMultiplicadoresEspecies(valor: unknown): Record<Species, number> {
+  const resultado = todosLosMultiplicadores();
+  if (valor && typeof valor === 'object') {
+    const registro = valor as Partial<Record<Species, unknown>>;
+    for (const species of Object.keys(SPECIES_RULES) as Species[]) {
+      resultado[species] = clamp(numeroSano(registro[species], 1), 0, 3);
+    }
+  }
+  return resultado;
 }
 
 interface StorageLike {

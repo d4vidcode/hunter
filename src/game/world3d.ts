@@ -41,11 +41,11 @@ export const WORLD = {
    * de los patos), como un arma real alineada a esa distancia.
    */
   aimConvergeZ: 10,
-  /** Los patos aparecen entre Z_MIN_SPAWN y Z_MAX_SPAWN... */
-  duckSpawnZMin: 5,
-  duckSpawnZMax: 15,
-  /** ...y su profundidad deriva entre Z_MIN y Z_MAX. */
-  duckZMin: 2,
+  /** Los patos aparecen lejos (Z=8..17) para que no nazcan enormes... */
+  duckSpawnZMin: 8,
+  duckSpawnZMax: 17,
+  /** ...y su profundidad deriva entre Z_MIN y Z_MAX (nunca muy cerca). */
+  duckZMin: 5,
   duckZMax: 20,
   /** Final del mundo: la bala se destruye al llegar aquí. */
   endZ: 25,
@@ -176,7 +176,7 @@ export function duckSphere(duck: Duck3D): Sphere3D {
 export const DUCK_REFERENCE_Z = 10;
 export function scaleAtZ(z: number): number {
   const factor = (DUCK_REFERENCE_Z - WORLD.cameraZ) / profundidad(z);
-  return Math.min(1.9, Math.max(0.55, factor));
+  return Math.min(1.45, Math.max(0.5, factor));
 }
 
 /**

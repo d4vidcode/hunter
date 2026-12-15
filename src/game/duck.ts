@@ -1,6 +1,16 @@
 export type DuckState = 'flying' | 'hit' | 'escaping' | 'escaped';
 
-import { DIFFICULTY_CONFIG, GAME_CONFIG, type Difficulty } from './config.ts';
+/** Lado por el que entra el pato a la pantalla al aparecer. */
+export type DuckSpawnSide = 'left' | 'right' | 'bottom';
+
+import {
+  DIFFICULTY_CONFIG,
+  GAME_CONFIG,
+  isHuntableSpecies,
+  pickSpecies,
+  type Difficulty,
+  type Species,
+} from './config.ts';
 import { getDuckRadiusScale, WORLD, worldSpeedToScreen, type Duck3D } from './world3d.ts';
 
 export interface Duck {
@@ -25,6 +35,17 @@ export interface Duck {
   z: number;
   /** Deriva de profundidad en unidades/s (acercarse/alejarse levemente). */
   vz: number;
+  /** Velocidad en el mundo (u/s): de ella se deriva la de pantalla según Z. */
+  speedWorld: number;
+  /** Waypoint actual del vuelo orgánico (hacia dónde gira suavemente). */
+  targetX: number;
+  targetY: number;
+  /** Fase del bamboleo de rumbo (giro sinusoial suave en updateDuck). */
+  wobblePhase: number;
+  /** Lado por el que apareció (costados o desde abajo). */
+  spawnSide: DuckSpawnSide;
+  /** Especie (config.ts): solo pato y paloma son abatibles. */
+  species: Species;
 }
 
 /** Altura del horizonte en fracción de la altura: el cielo ocupa el 65% superior (R1). */
@@ -32,9 +53,9 @@ export const HORIZON_Y = 0.65;
 
 /** Márgenes de rebote en coordenadas normalizadas: solo la franja de cielo. */
 export const DUCK_BOUNDS = {
-  minX: 0.06,
-  maxX: 0.94,
-  minY: 0.14,
+  minX: 0.05,
+  maxX: 0.95,
+  minY: 0.12,
   // El centro del pato no baja del cielo: deja margen para el sprite sobre el horizonte.
   maxY: HORIZON_Y - 0.1,
 } as const;
@@ -50,10 +71,14 @@ export interface CreateDuckOptions {
   difficulty?: Difficulty;
   /** Posición x normalizada de aparición (separación si hay 2 patos). */
   x?: number;
+  /** Lado de aparición; por defecto aleatorio (costados o abajo). */
+  spawnSide?: DuckSpawnSide;
   /** Pato dorado: ×5 puntos y ×1,4 de velocidad. */
   golden?: boolean;
   /** Profundidad de aparición (si se omite, aleatoria entre Z=5 y Z=15). */
   z?: number;
+  /** Especie; por defecto se elige por peso (el dorado siempre es pato). */
+  species?: Species;
 }
 
 /** Multiplicador de velocidad de los patos dorados. */
@@ -61,7 +86,13 @@ export const GOLDEN_SPEED_MULTIPLIER = GAME_CONFIG.goldenSpeedMultiplier;
 /** Multiplicador de puntos de los patos dorados. */
 export const GOLDEN_SCORE_MULTIPLIER = GAME_CONFIG.goldenScoreMultiplier;
 
-/** Crea un pato que entra por la parte baja del cielo con trayectoria ascendente. */
+/**
+ * Crea un pato que entra a la pantalla de forma orgánica: desde un costado
+ * (izquierda o derecha, volando hacia dentro) o desde abajo (emerger de la
+ * línea del horizonte, como antes). Sin lado explícito se elige al azar:
+ * 30 % izquierda, 30 % derecha, 40 % abajo. Con `x` explícita (separación
+ * entre dos patos simultáneos) entra desde abajo en esa x.
+ */
 export function createDuck(
   id: number,
   spawnTime: number = performance.now(),
@@ -82,31 +113,86 @@ export function createDuck(
     cfg.speedCapWorld,
   );
   const speed = worldSpeedToScreen(worldSpeed, z);
-  // Ángulo ascendente (±40° respecto a la vertical).
-  const angulo = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
+
+  const azar = Math.random();
+  const spawnSide: DuckSpawnSide =
+    options.spawnSide ??
+    (options.x !== undefined ? 'bottom' : azar < 0.3 ? 'left' : azar < 0.6 ? 'right' : 'bottom');
+
+  let x: number;
+  let y: number;
+  let angulo: number;
+  let targetX: number;
+  let targetY: number;
+  if (spawnSide === 'left') {
+    x = -0.06;
+    y = 0.18 + Math.random() * 0.3;
+    angulo = (Math.random() - 0.5) * 0.7;
+    targetX = 0.3 + Math.random() * 0.45;
+    targetY = 0.18 + Math.random() * 0.3;
+  } else if (spawnSide === 'right') {
+    x = 1.06;
+    y = 0.18 + Math.random() * 0.3;
+    angulo = Math.PI + (Math.random() - 0.5) * 0.7;
+    targetX = 0.25 + Math.random() * 0.45;
+    targetY = 0.18 + Math.random() * 0.3;
+  } else {
+    x = options.x ?? 0.08 + Math.random() * 0.84;
+    y = DUCK_BOUNDS.maxY + 0.08;
+    angulo = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
+    targetX = Math.min(0.9, Math.max(0.1, x + (Math.random() - 0.5) * 0.5));
+    targetY = 0.16 + Math.random() * 0.28;
+  }
+
+  // Especie: explícita, pato si es dorado, o por peso (mayoría abatibles).
+  const species: Species = options.species ?? (golden ? 'pato' : pickSpecies());
+  const abatible = isHuntableSpecies(species);
+
   return {
     id,
-    x: options.x ?? 0.2 + Math.random() * 0.6,
-    y: DUCK_BOUNDS.maxY,
+    x,
+    y,
     vx: Math.cos(angulo) * speed,
     vy: Math.sin(angulo) * speed,
     state: 'flying',
     sprite: '🦆',
     spawnTime,
-    // +100 por pato (×5 si es dorado); el bonus de primer disparo va aparte.
-    scoreValue: GAME_CONFIG.pointsPerDuck * (golden ? GAME_CONFIG.goldenScoreMultiplier : 1),
+    // +100 por ave abatible (×5 si es dorada); las protegidas valen 0.
+    scoreValue: abatible
+      ? GAME_CONFIG.pointsPerDuck * (golden ? GAME_CONFIG.goldenScoreMultiplier : 1)
+      : 0,
     speed,
     golden,
     z,
-    vz: (Math.random() - 0.5) * 1.6,
+    vz: (Math.random() - 0.5) * 1.1,
+    speedWorld: worldSpeed,
+    targetX,
+    targetY,
+    wobblePhase: Math.random() * Math.PI * 2,
+    spawnSide,
+    species,
   };
 }
 
-/** Gira la velocidad un ángulo manteniendo la magnitud (curvas de vuelo). */
-function girar(duck: Duck, angulo: number): Pick<Duck, 'vx' | 'vy'> {
-  const actual = Math.hypot(duck.vx, duck.vy) || duck.speed;
-  const theta = Math.atan2(duck.vy, duck.vx) + angulo;
-  return { vx: Math.cos(theta) * actual, vy: Math.sin(theta) * actual };
+/** Diferencia angular normalizada a [-π, π]. */
+function diferenciaAngulo(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** Nuevo waypoint del vuelo: a veces cruza al otro lado, si no, al azar. */
+function nuevoDestino(duck: Duck): { targetX: number; targetY: number } {
+  const cruzar = Math.random() < 0.45;
+  return {
+    targetX: cruzar
+      ? duck.x < 0.5
+        ? 0.65 + Math.random() * 0.3
+        : 0.05 + Math.random() * 0.3
+      : 0.08 + Math.random() * 0.84,
+    targetY: 0.16 + Math.random() * 0.34,
+  };
 }
 
 /**
@@ -135,33 +221,54 @@ export function updateDuck(duck: Duck, deltaTime: number): Duck | null {
       : { ...duck, y, x: duck.x + duck.vx * deltaTime, z: Math.min(30, duck.z + 2.5 * deltaTime) };
   }
 
-  // flying: cambios de dirección ocasionales y rebote en bordes.
-  let { vx, vy } = duck;
-  if (Math.random() < deltaTime * 0.4) {
-    ({ vx, vy } = girar(duck, (Math.random() - 0.5) * 1.1));
-    // Evitar trayectorias casi verticales sostenidas: mantener avance lateral.
-    if (Math.abs(vx) < duck.speed * 0.3) {
-      vx = duck.speed * 0.3 * (vx < 0 ? -1 : 1);
-      const escala = duck.speed / Math.hypot(vx, vy);
-      vx *= escala;
-      vy *= escala;
-    }
+  // flying: vuelo orgánico por waypoints. El pato gira suavemente hacia su
+  // destino (giro máximo limitado + bamboleo sinusoidal), la velocidad en
+  // pantalla se recalcula desde el mundo según su Z actual (perspectiva: al
+  // alejarse se ve más chico y se mueve menos; al acercarse, más y más
+  // rápido) y al llegar elige un nuevo destino. Un pato con speed=0 (patos
+  // fijos de tests/entrenamiento) se queda quieto.
+  const fase = (duck.wobblePhase ?? 0) + deltaTime * 1.3;
+  let destinoX = duck.targetX ?? 0.5;
+  let destinoY = duck.targetY ?? 0.3;
+  if (Math.hypot(destinoX - duck.x, destinoY - duck.y) < 0.1) {
+    ({ targetX: destinoX, targetY: destinoY } = nuevoDestino(duck));
+  }
+
+  let vx = duck.vx;
+  let vy = duck.vy;
+  if (duck.speed > 0) {
+    const angDestino = Math.atan2(destinoY - duck.y, destinoX - duck.x);
+    const sinDireccion = vx === 0 && vy === 0;
+    const angActual = sinDireccion ? angDestino : Math.atan2(vy, vx);
+    const maxGiro = 1.5 * deltaTime;
+    const giro = Math.max(-maxGiro, Math.min(maxGiro, diferenciaAngulo(angDestino, angActual)));
+    const angNuevo = angActual + giro + Math.sin(fase) * 0.35 * deltaTime;
+    const velocidad =
+      duck.speedWorld !== undefined
+        ? worldSpeedToScreen(duck.speedWorld * (0.92 + 0.08 * Math.sin(fase * 0.8)), duck.z)
+        : Math.hypot(vx, vy) || duck.speed;
+    vx = Math.cos(angNuevo) * velocidad;
+    vy = Math.sin(angNuevo) * velocidad;
   }
 
   let x = duck.x + vx * deltaTime;
   let y = duck.y + vy * deltaTime;
-  if (x < DUCK_BOUNDS.minX) {
-    x = DUCK_BOUNDS.minX;
+  // Red de seguridad en los bordes: solo corrige si el pato ya entró y sale
+  // hacia fuera; los que están entrando (costados/abajo) pasan sin saltos.
+  const margenX = 0.04;
+  const margenY = 0.03;
+  if (x < DUCK_BOUNDS.minX - margenX && vx < 0) {
+    x = DUCK_BOUNDS.minX - margenX;
     vx = Math.abs(vx);
-  } else if (x > DUCK_BOUNDS.maxX) {
-    x = DUCK_BOUNDS.maxX;
+  } else if (x > DUCK_BOUNDS.maxX + margenX && vx > 0) {
+    x = DUCK_BOUNDS.maxX + margenX;
     vx = -Math.abs(vx);
   }
-  if (y < DUCK_BOUNDS.minY) {
-    y = DUCK_BOUNDS.minY;
+  if (y < DUCK_BOUNDS.minY - margenY && vy < 0) {
+    y = DUCK_BOUNDS.minY - margenY;
     vy = Math.abs(vy);
-  } else if (y > DUCK_BOUNDS.maxY) {
-    y = DUCK_BOUNDS.maxY;
+  } else if (y > DUCK_BOUNDS.maxY + margenY && vy > 0) {
+    y = DUCK_BOUNDS.maxY + margenY;
     vy = -Math.abs(vy);
   }
 
@@ -175,7 +282,18 @@ export function updateDuck(duck: Duck, deltaTime: number): Duck | null {
     vzNueva = -Math.abs(duck.vz);
   }
 
-  return { ...duck, x, y, vx, vy, z, vz: vzNueva };
+  return {
+    ...duck,
+    x,
+    y,
+    vx,
+    vy,
+    z,
+    vz: vzNueva,
+    targetX: destinoX,
+    targetY: destinoY,
+    wobblePhase: fase,
+  };
 }
 
 /** Hit-test elíptico del pato contra un punto normalizado de pantalla. */

@@ -11,6 +11,7 @@ import {
   drawBullets,
   drawDog,
   drawDucks,
+  drawForegroundGrass,
   drawHitEffects,
   drawScene3D,
   drawWorldDebug,
@@ -207,6 +208,7 @@ export function GameStage({
     drawScene3D(ctx);
     drawDucks(ctx, ducks, ahora);
     drawDog(ctx, dog, ahora);
+    drawForegroundGrass(ctx);
     drawBullets(ctx, bullets);
     drawHitEffects(ctx, effects, ahora);
     if (showWorldDebug) {
@@ -279,38 +281,48 @@ export function GameStage({
             }
           : { x: pistolAimPoint.x * canvas.width, y: pistolAimPoint.y * canvas.height };
       const centro = { x: centroBase.x, y: centroBase.y - retroceso };
-      const color = isArmed ? '#ffd166' : isPistolGesture ? '#22ff88' : '#e5e5e5';
+      const color = isArmed ? '#f8b800' : isPistolGesture ? '#22ff88' : '#e5e5e5';
 
-      ctx.lineWidth = Math.max(2, canvas.width * 0.0018);
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.arc(centro.x, centro.y, radio, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.beginPath();
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        ctx.moveTo(centro.x + dx * radio * 1.25, centro.y + dy * radio * 1.25);
-        ctx.lineTo(centro.x + dx * radio * 1.7, centro.y + dy * radio * 1.7);
-      }
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(centro.x, centro.y, Math.max(2, radio * 0.18), 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
+      // Mira pixelada NES: cruz de bloques alineados a la rejilla lógica,
+      // con sombra negra desplazada y esquinas en escuadra. Sin círculos.
+      const unidad = Math.max(2, Math.round(Math.min(canvas.width / 320, canvas.height / 240)));
+      const cx = Math.round(centro.x / unidad) * unidad;
+      const cy = Math.round(centro.y / unidad) * unidad;
+      const rU = Math.max(3, Math.round(radio / unidad));
+      const bloque = (xU: number, yU: number, wU: number, hU: number, offU: number): void => {
+        ctx.fillRect(
+          cx + (xU + offU) * unidad,
+          cy + (yU + offU) * unidad,
+          wU * unidad,
+          hU * unidad,
+        );
+      };
+      const dibujarCruz = (fill: string, offU: number): void => {
+        ctx.fillStyle = fill;
+        // Brazos horizontales y verticales con hueco central.
+        bloque(-rU * 2, 0, rU + 1, 1, offU);
+        bloque(rU - 1, 0, rU + 1, 1, offU);
+        bloque(0, -rU * 2, 1, rU + 1, offU);
+        bloque(0, rU - 1, 1, rU + 1, offU);
+        // Bloque central.
+        bloque(0, 0, 1, 1, offU);
+        // Escuadras de esquina a ±rU.
+        for (const sx of [-1, 1] as const) {
+          for (const sy of [-1, 1] as const) {
+            bloque(sx * rU, sy * rU, sx > 0 ? 2 : -1, 1, offU);
+            bloque(sx * rU, sy * rU, 1, sy > 0 ? 2 : -1, offU);
+          }
+        }
+      };
+      dibujarCruz('#000000', 1);
+      dibujarCruz(color, 0);
 
       if (flashP < 1) {
         ctx.globalAlpha = 1 - flashP;
-        ctx.strokeStyle = '#ffd166';
-        ctx.lineWidth = Math.max(2, canvas.width * 0.002);
-        ctx.beginPath();
-        ctx.arc(centro.x, centro.y, radio * (1 + flashP * 1.8), 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.strokeStyle = '#f8b800';
+        ctx.lineWidth = Math.max(2, unidad);
+        const lado = Math.round((radio * (1 + flashP * 1.8)) / unidad) * unidad * 2;
+        ctx.strokeRect(cx - lado / 2, cy - lado / 2, lado, lado);
         ctx.globalAlpha = 1;
       }
     }

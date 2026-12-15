@@ -8,7 +8,14 @@ import {
   type Bullet,
 } from './projectiles.ts';
 import { project, WORLD } from './world3d.ts';
-import { DIFFICULTY_CONFIG, GAME_CONFIG, type Difficulty } from './config.ts';
+import {
+  DIFFICULTY_CONFIG,
+  GAME_CONFIG,
+  getGoldenChanceMultiplier,
+  getProtectedPenalty,
+  isHuntableSpecies,
+  type Difficulty,
+} from './config.ts';
 
 export type { Difficulty } from './config.ts';
 
@@ -53,8 +60,10 @@ export interface GameState {
   ducksInRound: number;
   /** Patos que aún no han aparecido. */
   ducksToSpawnRemaining: number;
-  /** Aciertos mínimos para superar la ronda. */
+  /** Aciertos mínimos para superar la ronda (60 % de las abatibles aparecidas). */
   requiredHits: number;
+  /** Abatibles (pato/paloma) que han aparecido en la ronda: base del cupo. */
+  huntableInRound: number;
   /** Aciertos en la ronda actual. */
   hitsInRound: number;
   /** Escapados en la ronda actual (cuentan para el umbral, sin penalización). */
@@ -87,9 +96,9 @@ export const ammoForRound = (ducksInRound: number, difficulty: Difficulty = 'nor
   ducksInRound * DIFFICULTY_CONFIG[difficulty].ammoPerDuck;
 export const roundTimeForDifficulty = (difficulty: Difficulty): number =>
   DIFFICULTY_CONFIG[difficulty].roundTimeSeconds;
-/** Probabilidad de que un pato sea dorado según la dificultad. */
+/** Probabilidad de dorado según dificultad × multiplicador de ajustes (panel). */
 export const goldenChanceFor = (difficulty: Difficulty): number =>
-  DIFFICULTY_CONFIG[difficulty].goldenChance;
+  Math.min(1, DIFFICULTY_CONFIG[difficulty].goldenChance * getGoldenChanceMultiplier());
 /** Multiplicador de velocidad acumulado por ronda (sobre la base de cada dificultad). */
 export const speedMultiplierForRound = (round: number, difficulty: Difficulty = 'normal'): number =>
   Math.pow(DIFFICULTY_CONFIG[difficulty].speedPerRound, round - 1);
@@ -117,6 +126,7 @@ export const initialGameState: GameState = {
   ducksInRound: ducksForRound(1),
   ducksToSpawnRemaining: 0,
   requiredHits: requiredHitsForRound(ducksForRound(1)),
+  huntableInRound: 0,
   hitsInRound: 0,
   escapedInRound: 0,
   shotsInRound: 0,
@@ -160,10 +170,11 @@ function spawnear(
   difficulty: Difficulty,
   nextDuckId: number,
   now: number,
-): { ducks: Duck[]; restantes: number; nextDuckId: number } {
+): { ducks: Duck[]; restantes: number; nextDuckId: number; cazables: number } {
   const resultado = [...ducks];
   let quedan = restantes;
   let siguienteId = nextDuckId;
+  let cazables = 0;
   while (quedan > 0 && slotsLibres(resultado, round) > 0) {
     // Separar el nuevo pato del que ya vuele si aparecen dos a la vez.
     const otro = resultado.find((d) => d.state === 'flying');
@@ -171,18 +182,20 @@ function spawnear(
     if (otro && Math.random() < 0.7) {
       x = otro.x < 0.5 ? Math.min(0.85, otro.x + 0.35) : Math.max(0.15, otro.x - 0.35);
     }
-    resultado.push(
-      createDuck(siguienteId, now, {
-        round,
-        difficulty,
-        x,
-        golden: Math.random() < goldenChanceFor(difficulty),
-      }),
-    );
+    const ave = createDuck(siguienteId, now, {
+      round,
+      difficulty,
+      x,
+      golden: Math.random() < goldenChanceFor(difficulty),
+    });
+    resultado.push(ave);
+    if (isHuntableSpecies(ave.species)) {
+      cazables += 1;
+    }
     siguienteId += 1;
     quedan -= 1;
   }
-  return { ducks: resultado, restantes: quedan, nextDuckId: siguienteId };
+  return { ducks: resultado, restantes: quedan, nextDuckId: siguienteId, cazables };
 }
 
 /** Construye el estado al empezar una ronda (conserva puntos totales). */
@@ -218,7 +231,9 @@ function startRound(
     roundTimeRemaining: roundTimeForDifficulty(difficulty),
     ducksInRound,
     ducksToSpawnRemaining: spawned.restantes,
-    requiredHits: requiredHitsForRound(ducksInRound, difficulty),
+    // Cupo de ronda: 60 % de las abatibles aparecidas (las protegidas no cuentan).
+    requiredHits: requiredHitsForRound(spawned.cazables, difficulty),
+    huntableInRound: spawned.cazables,
     hitsInRound: 0,
     escapedInRound: 0,
     shotsInRound: 0,
@@ -382,10 +397,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         }
 
         if (!consumida) {
+          // Solo las abatibles (pato/paloma) pueden morir; impactar en una
+          // protegida la hace huir con penalización, sin sumar acierto.
           const impacto = findBulletHit(
             bullet.position,
             movida,
-            ducks.filter((d) => d.state === 'flying').map(duck3DOf),
+            ducks.filter((d) => d.state === 'flying' && isHuntableSpecies(d.species)).map(duck3DOf),
           );
           if (impacto) {
             const abatido = ducks.find((d) => d.id === impacto.duckId);
@@ -412,6 +429,36 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
               consumida = true;
             }
           }
+          if (!consumida) {
+            const impactoProtegida = findBulletHit(
+              bullet.position,
+              movida,
+              ducks
+                .filter((d) => d.state === 'flying' && !isHuntableSpecies(d.species))
+                .map(duck3DOf),
+            );
+            if (impactoProtegida) {
+              const ave = ducks.find((d) => d.id === impactoProtegida.duckId);
+              if (ave) {
+                ducks = ducks.map((d) => (d.id === ave.id ? marcarEscapando(d) : d));
+                effects = [
+                  ...effects,
+                  {
+                    id: nextEffectId,
+                    x: ave.x,
+                    y: ave.y,
+                    score: -getProtectedPenalty(),
+                    bornAt: action.now,
+                    lifeMs: HIT_EFFECT_LIFE_MS,
+                  },
+                ];
+                nextEffectId += 1;
+                scoreDelta -= getProtectedPenalty();
+                missesDelta += 1;
+                consumida = true;
+              }
+            }
+          }
         }
 
         if (consumida) {
@@ -425,6 +472,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       }
 
       // 3) Sin tiempo, tras su vuelo o sin balas (y sin balas en vuelo): a escapar.
+      // `sinBalas` también cierra la ronda en el paso 5: si quedaran patos por
+      // spawnear, nunca saldrían (sin munición no se spawnea) y la ronda solo
+      // terminaría al agotar el temporizador.
+      const sinBalas = state.ammoPerRound <= 0 && bullets.length === 0;
       ducks = ducks.map((duck) =>
         duck.state === 'flying' &&
         (tiempoAgotado ||
@@ -434,7 +485,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           : duck,
       );
 
-      let ducksToSpawnRemaining = tiempoAgotado ? 0 : state.ducksToSpawnRemaining;
+      let ducksToSpawnRemaining = tiempoAgotado || sinBalas ? 0 : state.ducksToSpawnRemaining;
+      let huntableInRound = state.huntableInRound;
       let nextDuckId = state.nextDuckId;
       if (!tiempoAgotado && state.ammoPerRound > 0 && roundTimeRemaining > 0) {
         const spawned = spawnear(
@@ -448,6 +500,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         ducks.length = 0;
         ducks.push(...spawned.ducks);
         ducksToSpawnRemaining = spawned.restantes;
+        huntableInRound += spawned.cazables;
         nextDuckId = spawned.nextDuckId;
       }
 
@@ -467,6 +520,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         dog,
         nextDogAt: proximoPerro,
         ducksToSpawnRemaining,
+        huntableInRound,
+        // El cupo crece conforme aparecen abatibles (las protegidas no cuentan).
+        requiredHits: requiredHitsForRound(huntableInRound, state.difficulty),
         nextDuckId,
         roundTimeRemaining,
         escapedInRound: state.escapedInRound + escapadosAhora,
@@ -478,11 +534,16 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         nextEffectId,
       };
 
-      // Ronda cerrada: sin patos por spawnear, sin patos en escena ni balas en vuelo.
+      // Ronda cerrada: al quedarte sin balas (y sin ninguna en vuelo) se
+      // evalúa en el acto aunque queden patos en escena o por spawnear; si
+      // no, cuando no queden abatibles por spawnear o en escena (las
+      // protegidas que sobrevuelen no bloquean el cierre) ni balas en vuelo.
+      const quedanCazables = siguiente.ducks.some(
+        (d) => d.state !== 'escaped' && isHuntableSpecies(d.species),
+      );
       if (
-        siguiente.ducksToSpawnRemaining === 0 &&
-        siguiente.ducks.length === 0 &&
-        siguiente.bullets.length === 0
+        sinBalas ||
+        (siguiente.ducksToSpawnRemaining === 0 && siguiente.bullets.length === 0 && !quedanCazables)
       ) {
         return evaluateRound(siguiente, action.now);
       }
