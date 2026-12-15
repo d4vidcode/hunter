@@ -1,12 +1,18 @@
-# 🦆 Mata Patos AR
-
-**Mata Patos AR** es un juego de caza de patos estilo _Duck Hunt_ que se juega en el navegador
-con tu **webcam**: tu mano hace de pistola. El dedo índice extendido apunta y la mira sigue la
-dirección de tu dedo; bajas el pulgar de golpe para disparar. La detección de la mano se ejecuta
-íntegramente en tu dispositivo con **MediaPipe HandLandmarker** (el video nunca sale del
-navegador).
+# 🦆 Hunter — Caza de Aves AR
 
 ![Estado](https://img.shields.io/badge/estado-funcional-brightgreen)
+
+**Hunter** es un juego de caza estilo _Duck Hunt_ que se juega en el navegador con tu
+**webcam**: tu mano hace de pistola. El dedo índice extendido apunta y la mira pixelada sigue la
+dirección de tu dedo; bajas el pulgar (o das un micro-empujón) para disparar. La detección de la
+mano se ejecuta íntegramente en tu dispositivo con **MediaPipe HandLandmarker** (el video nunca
+sale del navegador).
+
+Vuela una docena de **especies en pixel art** (pato, paloma, cóndor, cuervo, águila, búho…), pero
+solo dos se pueden cazar: **pato y paloma**. Las demás están **protegidas** —si alcanzas una,
+huye asustada y pierdes puntos—. Las aves entran por los costados o desde abajo, giran siguiendo
+rutas orgánicas y su tamaño/velocidad en pantalla cambian con la **profundidad** (lejos se ven
+pequeñas y lentas; al acercarse, grandes y rápidas).
 
 ## Cómo jugar
 
@@ -17,53 +23,83 @@ navegador).
    se detecta bien, el disparo pasa a depender del micro-empujón. El resultado se guarda en el
    navegador (o pulsa _Empezar ahora_ para saltarla).
 3. **Ajustes (tecla S)**: sensibilidad de recoil, facilidad de acierto (radio de impacto),
-   volumen/silencio y modo zurdo (invierte el espejado del apuntado). También desde el botón
-   «⚙ Ajustes» del inicio o de la pausa, donde se muestra el diagrama del gesto.
-4. **Modo práctica**: oleadas de patos sin rondas, vidas ni límite de tiempo, para probar el
+   volumen/silencio, modo zurdo, **frecuencia de aparición de cada ave** (0–300 %), probabilidad
+   de ave dorada y penalización por ave protegida. También desde el botón «⚙ Ajustes» del inicio
+   o de la pausa, donde se muestra el diagrama del gesto.
+4. **Modo práctica**: oleadas de aves sin rondas, vidas ni límite de tiempo, para probar el
    gesto y el disparo con calma.
-5. **Forma la pistola**: índice extendido apuntando a la pantalla y pulgar hacia arriba.
-   El resto de dedos quedan cerrados.
-6. **Apunta** moviendo la mano: la mira (punto de mira) es la prolongación del índice,
-   suavizada para que no tiemble.
+5. **Forma la pistola**: índice y anular extendidos apuntando a la pantalla y pulgar hacia
+   arriba. El resto de dedos quedan cerrados.
+6. **Apunta** moviendo la mano: la mira es la prolongación del cañón (índice), suavizada de
+   forma adaptativa para que no tiemble cuando estás quieto pero responda al moverte rápido.
 7. **Dispara** bajando el pulgar de golpe, como el martillo de una pistola real. También
-   disparan plegar de golpe el dedo medio o el anular si los llevas extendidos.
-8. Hay **munición limitada** (3 balas por pato), **3 vidas** y **30 segundos por ronda**.
-   Cada pato abatido suma 100 puntos (y +50 extra si es con el primer disparo de la ronda);
-   los escapados no restan puntos. Para superar una ronda hay que cazar al menos el 60 %
-   de los patos; si no lo consigues, pierdes una vida. Desde la ronda 3 aparecen 2 patos a
-   la vez y la velocidad crece un 12 % por ronda (tope a 8 unidades/s). La configuración
-   completa de reglas y dificultad vive en `src/game/config.ts`.
-9. **Modo difícil** (selector en la pantalla de inicio): patos dorados (×5 puntos, más
-   rápidos), 2 balas por pato, 25 s por ronda y hay que cazar el 60 %. En modo normal los
-   dorados aparecen raramente (5 %).
-10. **¡No dispares al perro!** 🐕 De vez en cuando cruza el suelo un perro risueño. Si le
-    alcanzas, pierdes 100 puntos y se ríe de ti («¡JAJA!») antes de huir.
-11. Al terminar, si tu puntuación entra en el **top 5 local**, puedes guardar tu nombre en
-    el leaderboard (también visible en la pantalla de inicio).
+   disparan el micro-empujón de la mano alineado con el cañón y cerrar de golpe el dedo medio
+   o el anular si los llevas extendidos.
+8. **Reglas de ronda**: munición limitada (3 balas por ave en modo normal, 2 en difícil),
+   **3 vidas** y **30 s por ronda** (25 s en difícil). Al quedarte sin balas —y sin ninguna en
+   vuelo— la ronda se cierra en el acto. Cada ave abatida suma 100 puntos (+50 extra si es con
+   el primer disparo de la ronda); las escapadas no restan. Para superar una ronda hay que
+   abatir al menos el **60 % de las aves abatibles aparecidas** (patos y palomas); si no lo
+   consigues, pierdes una vida. Desde la ronda 3 vuelan 2 aves a la vez y la velocidad crece
+   un 12 % por ronda. La configuración completa vive en `src/game/config.ts`.
+9. **Aves protegidas** 🛡️ (cóndor, cuervo, gallito, águila, búho, guacamayo, pelícano, cigüeña,
+   carpintero y colibrí): no se pueden matar. Si una bala las alcanza, huyen y restan
+   **200 puntos** (configurable). Son raras por diseño: por defecto solo el 8 % de las
+   apariciones son protegidas (pato 64 %, paloma 28 %, cada protegida 0,8 %); cambia la mezcla
+   con los deslizadores de **Frecuencia de aves**.
+10. **Ave dorada**: un pato dorado vale ×5 puntos y vuela más rápido (en modo difícil aparece
+    mucho; en normal, raramente). Su frecuencia también es ajustable.
+11. **¡No dispares al perro!** 🐕 Cruza el suelo un perro risueño dibujado por código que se
+    esconde entre la hierba. Si le alcanzas, pierdes 100 puntos y se ríe de ti («¡JAJA!»)
+    antes de huir.
+12. Al terminar, si tu puntuación entra en el **top 5 local**, puedes guardar tu nombre en el
+    leaderboard (también visible en la pantalla de inicio).
 
 En móvil con vibración soportada, el juego vibra al disparar y al acertar.
 
+### Especies
+
+| Especie    | Estado    | Abatible | Aparición base |
+| ---------- | --------- | -------- | -------------- |
+| Pato       | Común     | ✅       | 64 %           |
+| Paloma     | Común     | ✅       | 28 %           |
+| Cuervo     | Protegida | ❌       | 0,8 %          |
+| Cóndor     | Protegida | ❌       | 0,8 %          |
+| Gallito    | Protegida | ❌       | 0,8 %          |
+| Águila     | Protegida | ❌       | 0,8 %          |
+| Búho       | Protegida | ❌       | 0,8 %          |
+| Guacamayo  | Protegida | ❌       | 0,8 %          |
+| Pelícano   | Protegida | ❌       | 0,8 %          |
+| Cigüeña    | Protegida | ❌       | 0,8 %          |
+| Carpintero | Protegida | ❌       | 0,8 %          |
+| Colibrí    | Protegida | ❌       | 0,8 %          |
+
+Los pesos base están en `SPECIES_SPAWN_WEIGHTS` y las reglas ecológicas en `SPECIES_RULES`
+(ambos en `src/game/config.ts`); los multiplicadores de los ajustes se aplican en caliente
+sobre esa base. Cada especie tiene su sprite pixel-art con aleteo propio en
+`src/sprites/birds.ts`, dibujado a un tamaño según su `talla` y su profundidad.
+
 ### El gesto pistola en detalle
 
-- **Índice extendido** (con el medio como apoyo del cañón): define la dirección de tiro. La
-  mira se proyecta desde la base del índice hacia la punta y más allá, por eso «apuntas»
-  con todo el dedo, no solo con la yema.
-- **Pulgar hacia arriba**: arma el disparo. Debe mantenerse ≥300 ms con la forma estable.
-- **Bajada rápida del pulgar** (plegado en menos de ~450 ms y sostenido unos frames):
-  dispara. El sistema usa histéresis (picos, tiempos de permanencia y ventana de gesto
-  rápido) para que relajarse o mover la mano no dispare por accidente.
+- **Índice extendido** (con el anular apoyando): define la dirección de tiro. La mira se
+  proyecta desde la base del cañón hacia la punta y más allá, por eso «apuntas» con todo el
+  dedo, no solo con la yema; la bala nace en la yema de tu índice.
+- **Pulgar hacia arriba**: arma el disparo manteniendo la forma estable.
+- **Bajada rápida del pulgar** o acercarlo al índice: dispara. El sistema usa histéresis
+  (picos, tiempos de permanencia y ventana de gesto rápido) para que relajarse o mover la
+  mano no dispare por accidente; barrer lateralmente apuntando tampoco dispara.
 - Si la mano sale del cuadro durante 3 segundos, el juego se **pausa automáticamente**;
   al volver a mostrar la mano se reanuda solo.
 
 ### Teclas
 
-| Tecla | Acción                                              |
-| ----- | --------------------------------------------------- |
-| `P`   | Pausar / reanudar                                   |
-| `M`   | Silenciar / activar sonido                          |
-| `S`   | Ajustes (sensibilidad, facilidad, volumen, zurdo)   |
-| `D`   | Modo debug (landmarks, FPS de tracking y de render) |
-| `G`   | Debug del mundo 3D (rayo, esferas, profundidad)     |
+| Tecla | Acción                                                           |
+| ----- | ---------------------------------------------------------------- |
+| `P`   | Pausar / reanudar                                                |
+| `M`   | Silenciar / activar sonido                                       |
+| `S`   | Ajustes (sensibilidad, facilidad, volumen, zurdo, aves y reglas) |
+| `D`   | Modo debug (landmarks, FPS de tracking y de render)              |
+| `G`   | Debug del mundo 3D (rayo, esferas, profundidad)                  |
 
 ## Requisitos
 
@@ -90,6 +126,7 @@ Scripts disponibles:
 | `npm run build`   | Build de producción en `dist/` (`tsc` + Vite) |
 | `npm run preview` | Sirve el build en http://localhost:4173       |
 | `npm run lint`    | ESLint sobre todo el proyecto                 |
+| `npm test`        | Tests de lógica (gesto, ajustes y motor)      |
 | `npm run format`  | Prettier sobre el proyecto                    |
 
 Prueba rápida del build de producción:
@@ -100,14 +137,15 @@ npm run build && npm run preview
 
 ## Stack
 
-| Capa         | Tecnología                                                            |
-| ------------ | --------------------------------------------------------------------- |
-| UI           | React 19 + TypeScript (estricto) + Tailwind CSS v4                    |
-| Build        | Vite 6 (`@vitejs/plugin-react`, `@tailwindcss/vite`)                  |
-| Visión       | `@mediapipe/tasks-vision` 1.4 — HandLandmarker (GPU con fallback CPU) |
-| Render       | Canvas 2D (DPR capado a 2) + sprites SVG con animación de aleteo      |
-| Audio        | WebAudio sintetizado (sin archivos)                                   |
-| Persistencia | Récord en `localStorage` (`mata-patos-ar.highscore.v1`)               |
+| Capa         | Tecnología                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| UI           | React 19 + TypeScript (estricto) + Tailwind CSS v4                                               |
+| Build        | Vite 6 (`@vitejs/plugin-react`, `@tailwindcss/vite`)                                             |
+| Visión       | `@mediapipe/tasks-vision` 1.4 — HandLandmarker (GPU con fallback CPU)                            |
+| Render       | Canvas 2D a pantalla completa (resolución adaptativa, DPR capado a 2 y borde largo máx. 2560 px) |
+| Sprites      | Pixel art por código en `src/sprites/birds.ts` (12 especies, paletas y aleteo propios)           |
+| Audio        | WebAudio sintetizado (sin archivos)                                                              |
+| Persistencia | Récord, leaderboard y ajustes en `localStorage`                                                  |
 
 El modelo (`public/models/hand_landmarker.task`) y los WASM de MediaPipe
 (`public/mediapipe/wasm/`) se sirven desde el propio origen: no se descarga nada de
@@ -115,9 +153,9 @@ terceros en tiempo de juego y no hay tracking de ningún tipo.
 
 ### Rendimiento
 
-- La inferencia se ejecuta sobre una copia reutilizada a **640×480** (los landmarks son
-  coordenadas normalizadas, así que la proyección a pantalla no se ve afectada); el fondo
-  de cámara y el render van a resolución completa.
+- La inferencia se ejecuta sobre una copia del video con su misma relación de aspecto
+  (los landmarks son coordenadas normalizadas, así que la proyección a pantalla no se
+  ve afectada), mientras el fondo de cámara y el render van a resolución de pantalla.
 - Si el delegate GPU falla o no hay WebGL, MediaPipe se recrea automáticamente en CPU.
 - El HUD está memoizado y el overlay de debug se dibuja a mitad de frames.
 - Objetivo: **30–60 FPS** de tracking/render en hardware de gama media. Puedes medirlo
@@ -128,11 +166,14 @@ terceros en tiempo de juego y no hay tracking de ningún tipo.
 ```
 src/
   components/   Pantallas (Welcome, Calibration, GameStage, Hud, GameOver) y diagrama del gesto
-  game/         Motor: duck, gameState (reducer de rondas), render, sound, highscore
-  hooks/        useCamera, useHandTracking, usePistolGesture, useGameLoop
-  vision/       Detección del gesto pistola y proyección de la mira a pantalla
+  game/         Motor: lógica de aves (duck), gameState (reducer de rondas), config (reglas y
+                especies), render (escena NES, perro, balas), sound, highscore, leaderboard
+  sprites/      Aves en pixel art: cuadros, paletas, tallas y drawDucks por especie
+  hooks/        useCamera, useHandTracking, usePistolTrigger, useGameLoop
+  vision/       Detección del gesto pistola, rayo de apuntado y proyección de la mira
+  settings.ts   Ajustes persistentes (sensibilidad, frecuencias de aves, reglas) y calibración
   types/        Tipos compartidos (fases, HUD, banners)
-  styles/       CSS global (Tailwind + animaciones)
+  styles/       CSS global (Tailwind + tokens NES)
 public/
   models/       Modelo HandLandmarker (.task)
   mediapipe/    WASM de tasks-vision
@@ -182,15 +223,14 @@ npx vite build --base=/<nombre-del-repo>/
 ## Privacidad
 
 El video se procesa **solo en tu navegador** con MediaPipe local. No se graba, no se sube
-y no se comparte con ningún servidor. El único dato persistido es tu récord, en el
-`localStorage` de tu propio navegador.
+y no se comparte con ningún servidor. Los únicos datos persistidos son tu récord, el
+leaderboard local y tus ajustes en el `localStorage` de tu propio navegador (claves
+`mata-patos-ar.*`, mantenidas por compatibilidad con versiones anteriores).
 
 ## Roadmap de mejoras
 
-- [ ] Arte final de patos (frames adicionales: giro, caída, escape) y fondo animado completo.
 - [ ] Modo de fondo con ratón/táctil para dispositivos sin cámara.
-- [ ] Ajustes de dificultad y sensibilidad del gesto (umbrales configurables).
-- [ ] Eventos especiales: patos dorados, reloj, rondas contrarreloj.
+- [ ] Más configuración en caliente desde el panel (munición, tiempo de ronda, velocidad…).
 - [ ] PWA instalable y funcionamiento offline (caché de modelo/WASM).
-- [ ] Tests automáticos de lógica/UI, internacionalización (i18n) y auditoría de accesibilidad (contraste, navegación por teclado).
-- [ ] Tabla de récords local (top 5) en lugar de una sola marca.
+- [ ] Internacionalización (i18n) y auditoría de accesibilidad (contraste, navegación por teclado).
+- [ ] Despliegue público del juego enlazado desde este repo.

@@ -1,7 +1,8 @@
 {
-  "name": "mata-patos-ar",
+  "name": "hunter",
   "private": true,
   "version": "1.0.0",
+  "description": "Hunter — Caza de Aves AR: juego de puntería con webcam y mano-pistola (MediaPipe), con 12 especies de aves pixel-art, protegidas incluidas.",
   "type": "module",
   "scripts": {
     "dev": "vite",

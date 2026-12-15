@@ -325,7 +325,7 @@ export default function App() {
         setRoundBanner({
           text: perfect
             ? '¡PERFECT! 🦆'
-            : `¡Ronda ${actual.round}! ${prev.hitsInRound}/${prev.ducksInRound} patos`,
+            : `¡Ronda ${actual.round}! ${prev.hitsInRound}/${prev.ducksInRound} aves`,
           kind: perfect ? 'perfect' : 'success',
           key: roundBannerKeyRef.current,
         });
@@ -335,7 +335,7 @@ export default function App() {
         if (actual.status === 'playing') {
           roundBannerKeyRef.current += 1;
           setRoundBanner({
-            text: `¡Ronda fallida! ${prev.hitsInRound}/${prev.ducksInRound} patos −1 ♥`,
+            text: `¡Ronda fallida! ${prev.hitsInRound}/${prev.ducksInRound} aves −1 ♥`,
             kind: 'fail',
             key: roundBannerKeyRef.current,
           });

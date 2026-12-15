@@ -37,14 +37,12 @@ export function WelcomeScreen({
   return (
     <main className="flex h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-gradient-to-b from-sky-900 via-sky-700 to-emerald-800 px-6 py-8 text-center text-white">
       <p className="mb-3 text-sm font-semibold tracking-[0.3em] text-amber-300 uppercase">
-        Duck Hunt · AR
+        Caza de aves · AR
       </p>
-      <h1 className="text-6xl font-black tracking-tight drop-shadow-lg sm:text-7xl">
-        MATA PATOS AR
-      </h1>
+      <h1 className="text-6xl font-black tracking-tight drop-shadow-lg sm:text-7xl">HUNTER</h1>
       <p className="mt-4 max-w-xl text-lg text-white/90">
-        Caza patos con tu mano en forma de pistola: apunta con índice y anular, y dispara con un
-        micro-empujón o bajando el pulgar.
+        Caza patos y palomas con tu mano en forma de pistola: apunta con índice y anular, y dispara
+        con un micro-empujón o bajando el pulgar. Pero cuidado: las aves protegidas no se tocan.
       </p>
 
       <section
@@ -54,7 +52,7 @@ export function WelcomeScreen({
         <GestureDiagram />
         <ol className="list-decimal space-y-3 pl-5 text-base text-white/95">
           <li>
-            <strong>Forma la pistola:</strong> índice y anular extendidos hacia el pato, medio y
+            <strong>Forma la pistola:</strong> índice y anular extendidos hacia el ave, medio y
             meñique cerrados (el pulgar va libre).
           </li>
           <li>
@@ -67,9 +65,10 @@ export function WelcomeScreen({
           </li>
           <li>
             Tienes <strong>3 vidas</strong> y munición limitada. Caza al menos el{' '}
-            <strong>60 %</strong> de los patos de cada ronda para no perder una vida; los escapados
-            no restan puntos. El primer disparo de la ronda da <strong>+50</strong> de bonus si
-            acierta.
+            <strong>60 %</strong> de las aves abatibles (patos y palomas) de cada ronda para no
+            perder una vida; los escapados no restan puntos. El primer disparo de la ronda da{' '}
+            <strong>+50</strong> de bonus si acierta. Y ojo: alcanzar una{' '}
+            <strong>ave protegida</strong> resta 200 puntos (huye, no muere).
           </li>
         </ol>
       </section>
@@ -103,8 +102,8 @@ export function WelcomeScreen({
         </div>
         <p className="mt-2 text-sm text-white/80">
           {difficulty === 'hard'
-            ? 'Difícil: patos dorados (×5 pts y más rápidos), 2 balas por pato, 25 s por ronda y hay que cazar el 60 %.'
-            : 'Normal: ritmo clásico, 3 balas por pato, 30 s por ronda y hay que cazar el 60 %.'}
+            ? 'Difícil: aves doradas (×5 pts y más rápidas), 2 balas por ave, 25 s por ronda y hay que cazar el 60 %.'
+            : 'Normal: ritmo clásico, 3 balas por ave, 30 s por ronda y hay que cazar el 60 %.'}
         </p>
       </div>
 

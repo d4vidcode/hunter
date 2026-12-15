@@ -99,7 +99,7 @@ export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: Se
               className="mt-1 w-full cursor-pointer accent-amber-400"
             />
             <p className="text-xs text-white/60">
-              Radio de impacto del pato: mayor = basta apuntar más cerca para acertar.
+              Radio de impacto del ave: mayor = basta apuntar más cerca para acertar.
             </p>
           </div>
 
@@ -215,7 +215,7 @@ export function SettingsPanel({ settings, onChange, onClose, onRecalibrate }: Se
               className="mt-1 w-full cursor-pointer accent-amber-400"
             />
             <p className="text-xs text-white/60">
-              Multiplica la probabilidad del pato dorado (×5 puntos). 0 = nunca aparece.
+              Multiplica la probabilidad del ave dorada (×5 puntos). 0 = nunca aparece.
             </p>
           </div>
 

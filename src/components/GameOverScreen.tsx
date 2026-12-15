@@ -46,7 +46,7 @@ export function GameOverScreen({
   const estadisticas = [
     { etiqueta: 'Puntuación final', valor: String(puntuacion) },
     { etiqueta: 'Ronda alcanzada', valor: String(ronda) },
-    { etiqueta: 'Patos cazados', valor: String(aciertos) },
+    { etiqueta: 'Aves abatidas', valor: String(aciertos) },
     { etiqueta: 'Disparos fallidos', valor: String(fallos) },
   ];
   return (
@@ -56,7 +56,7 @@ export function GameOverScreen({
       </p>
       <h1 className="mt-4 text-5xl font-black tracking-tight sm:text-6xl">GAME OVER</h1>
       <p className="mt-3 max-w-md text-white/75">
-        Los patos se han quedado sin vidas… y tú también. ¡A por la revancha!
+        Las aves protegidas te han ganado… y tú sin vidas. ¡A por la revancha!
       </p>
 
       {isRecord && puntuacion > 0 && (
