@@ -5,3 +5,4 @@ export { GestureDiagram } from './GestureDiagram';
 export { Hud } from './Hud';
 export { SettingsPanel } from './SettingsPanel';
 export { WelcomeScreen } from './WelcomeScreen';
+export { VersusLobby } from './VersusLobby';

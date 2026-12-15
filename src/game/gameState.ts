@@ -91,6 +91,8 @@ export interface GameState {
   rngState: number;
   /** true si esta partida es el reto diario (misma semilla para todos ese día). */
   daily: boolean;
+  /** true si es partida versus 1vs1 por sala (misma semilla que el rival). */
+  versus: boolean;
   /** Aves doradas abatidas en la partida (logros). */
   goldenHits: number;
   /** Protegidas alcanzadas en la partida (logros/estadísticas). */
@@ -183,6 +185,7 @@ export const initialGameState: GameState = {
   seed: null,
   rngState: 0,
   daily: false,
+  versus: false,
   goldenHits: 0,
   protectedHits: 0,
   dogHits: 0,
@@ -196,7 +199,7 @@ export const initialGameState: GameState = {
 };
 
 export type GameAction =
-  | { type: 'START_GAME'; difficulty?: Difficulty; practice?: boolean; seed?: number | null; daily?: boolean }
+  | { type: 'START_GAME'; difficulty?: Difficulty; practice?: boolean; seed?: number | null; daily?: boolean; versus?: boolean }
   | { type: 'RESET' }
   | { type: 'TICK'; deltaTime: number; now: number }
   | {
@@ -334,6 +337,7 @@ function startRound(
     seed?: number | null;
     rngState?: number;
     daily?: boolean;
+    versus?: boolean;
     goldenHits?: number;
     protectedHits?: number;
     dogHits?: number;
@@ -382,6 +386,7 @@ function startRound(
     seed,
     rngState,
     daily: extras.daily ?? false,
+    versus: extras.versus ?? false,
     goldenHits: extras.goldenHits ?? 0,
     protectedHits: extras.protectedHits ?? 0,
     dogHits: extras.dogHits ?? 0,
@@ -405,6 +410,7 @@ function evaluateRound(state: GameState, now: number): GameState {
     seed: state.seed,
     rngState: state.rngState,
     daily: state.daily,
+    versus: state.versus,
     goldenHits: state.goldenHits,
     protectedHits: state.protectedHits,
     dogHits: state.dogHits,
@@ -495,6 +501,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           seed: action.seed ?? null,
           rngState: action.seed ?? 0,
           daily: action.daily ?? false,
+          versus: action.versus ?? false,
         },
       );
 

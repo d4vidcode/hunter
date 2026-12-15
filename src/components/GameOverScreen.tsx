@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ACHIEVEMENTS, type AchievementId } from '../game/achievements';
 import type { Highscore } from '../game/highscore';
 import type { LeaderboardEntry } from '../game/leaderboard';
+import { compararResultados, type VersusSnapshot } from '../game/versus';
 
 interface GameOverScreenProps {
   puntuacion: number;
@@ -21,6 +22,10 @@ interface GameOverScreenProps {
   seedCode?: string | null;
   /** Logros desbloqueados por esta partida. */
   nuevosLogros?: AchievementId[];
+  /** Estado versus 1vs1: marcador del rival y si abandonó la sala. null en solitario. */
+  versus?: { rival: VersusSnapshot; peerLeft: boolean; revanchaSolicitada?: boolean } | null;
+  /** Revancha versus: reinicia con semilla nueva acordada por la sala. */
+  onRematch?: () => void;
   onSaveScore: (name: string) => void;
   /** Reintenta directamente con la cámara ya abierta. */
   onRetry: () => void;
@@ -47,6 +52,8 @@ export function GameOverScreen({
   onHome,
   seedCode = null,
   nuevosLogros = [],
+  versus = null,
+  onRematch,
 }: GameOverScreenProps) {
   const [nombre, setNombre] = useState('');
   const [guardado, setGuardado] = useState(false);
@@ -77,6 +84,13 @@ export function GameOverScreen({
     { etiqueta: 'Aves abatidas', valor: String(aciertos) },
     { etiqueta: 'Disparos fallidos', valor: String(fallos) },
   ];
+  const resultadoVersus = versus
+    ? compararResultados(
+        { score: puntuacion, round: ronda, hits: aciertos, finished: true },
+        versus.rival,
+      )
+    : null;
+  const victoriaPorAbandono = !!versus && versus.peerLeft && !versus.rival.finished;
   return (
     <main className="flex h-dvh w-full flex-col items-center justify-center overflow-y-auto bg-neutral-950 px-6 py-6 text-center text-white">
       <p className="text-6xl" aria-hidden="true">
@@ -109,6 +123,44 @@ export function GameOverScreen({
         🏆 Récord: {highscore.puntuacion} pts · ronda {highscore.ronda}
         {isRecord && puntuacion > 0 ? ' — ¡lo has batido!' : ''}
       </p>
+
+      {versus && (
+        <section
+          aria-label="Resultado del versus"
+          className="mt-4 w-full max-w-md rounded-xl bg-purple-500/15 px-4 py-3 ring-1 ring-purple-300/50"
+        >
+          <h2 className="text-xs font-black tracking-widest text-purple-200 uppercase">
+            ⚔️ Versus 1vs1
+          </h2>
+          {resultadoVersus && (
+            <p className="mt-2 text-lg font-black">
+              {resultadoVersus === 'yo'
+                ? '🏆 ¡Has ganado el versus!'
+                : resultadoVersus === 'rival'
+                  ? '💥 El rival ha ganado'
+                  : '🤝 ¡Empate!'}
+            </p>
+          )}
+          {victoriaPorAbandono && (
+            <p className="mt-2 text-lg font-black">🏆 Victoria: el rival abandonó la sala 📴</p>
+          )}
+          <p className="mt-1 text-sm text-white/80">
+            Rival: {versus.rival.score} pts · ronda {versus.rival.round} · {versus.rival.hits}{' '}
+            aciertos
+            {!versus.rival.finished && !versus.peerLeft ? ' (aún jugando…)' : ''}
+          </p>
+          {!versus.rival.finished && !versus.peerLeft && (
+            <p role="status" className="mt-1 text-sm text-white/70">
+              Su partida sigue en curso; el resultado se decide cuando terminéis ambos.
+            </p>
+          )}
+          {versus.revanchaSolicitada && (
+            <p role="status" className="mt-1 text-sm font-bold text-purple-200">
+              ⚔️ Revancha solicitada — esperando al anfitrión…
+            </p>
+          )}
+        </section>
+      )}
 
       {nuevosLogros.length > 0 && (
         <section
@@ -219,11 +271,11 @@ export function GameOverScreen({
       <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
-          onClick={onRetry}
+          onClick={onRematch ?? onRetry}
           autoFocus
           className={`cursor-pointer rounded-full bg-amber-400 px-10 py-3 text-xl font-black text-amber-950 shadow-lg transition hover:bg-amber-300 ${FOCO}`}
         >
-          ↻ Reintentar
+          {onRematch ? '⚔️ Revancha' : '↻ Reintentar'}
         </button>
         <button
           type="button"

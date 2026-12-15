@@ -1,8 +1,11 @@
 import { memo } from 'react';
+import type { VersusRivalHud } from '../game/versus';
 import type { HudState } from '../types';
 
 interface HudProps {
   hud: HudState;
+  /** Marcador en directo del rival en el modo versus 1vs1 (null si no hay). */
+  rival?: VersusRivalHud | null;
 }
 
 const MAX_LIVES = 3;
@@ -27,7 +30,7 @@ function Casquillo() {
  * en el centro, vidas arriba a la derecha y munición en casquillos bajo la
  * puntuación. Memoizado: solo se repinta si cambian sus valores visibles.
  */
-export const Hud = memo(function Hud({ hud }: HudProps) {
+export const Hud = memo(function Hud({ hud, rival = null }: HudProps) {
   const balasVisibles = Math.min(hud.municion, MAX_BULLETS_SHOWN);
   const balasOcultas = hud.municion - balasVisibles;
   const corazones = Array.from({ length: MAX_LIVES }, (_, i) => i < hud.vidas);
@@ -90,6 +93,20 @@ export const Hud = memo(function Hud({ hud }: HudProps) {
             aria-label={`Viento hacia la ${hud.viento > 0 ? 'derecha' : 'izquierda'}, fuerza ${nivelViento} de 3`}
           >
             🌬️ {flechaViento.repeat(nivelViento)}
+          </p>
+        )}
+        {rival && (
+          <p
+            className="mt-2 inline-block rounded-full bg-purple-700/85 px-3 py-1 text-sm font-bold text-white shadow-lg backdrop-blur-sm"
+            aria-label={
+              rival.desconectado
+                ? 'El rival se ha desconectado'
+                : `Rival: ${rival.puntuacion} puntos, ronda ${rival.ronda}${rival.terminado ? ', partida terminada' : ''}`
+            }
+          >
+            {rival.desconectado
+              ? '⚔️ Rival desconectado'
+              : `⚔️ Rival: ${rival.puntuacion} pts${rival.terminado ? ' ✓' : ''}`}
           </p>
         )}
       </div>

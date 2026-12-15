@@ -1,6 +1,7 @@
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HudState, RoundBanner } from '../types';
+import type { VersusRivalHud } from '../game/versus';
 import { GestureDiagram } from './GestureDiagram';
 import { Hud } from './Hud';
 import type { Duck } from '../game/duck';
@@ -51,6 +52,8 @@ interface GameStageProps {
   /** Callback ref que (re)asigna el stream al montar el <video>. */
   setVideoRef: (element: HTMLVideoElement | null) => void;
   hud: HudState;
+  /** Marcador del rival en el versus 1vs1 para el chip del HUD, o null. */
+  rivalHud?: VersusRivalHud | null;
   /** true si la cámara está activa (alimenta el indicador visual). */
   isCameraReady: boolean;
   /** Libera la cámara y sale del escenario. */
@@ -135,6 +138,7 @@ export function GameStage({
   videoRef,
   setVideoRef,
   hud,
+  rivalHud = null,
   isCameraReady,
   onStopCamera,
   handLandmarks,
@@ -518,7 +522,7 @@ export function GameStage({
           aimingPointerIdRef.current = null;
         }}
       />
-      <Hud hud={hud} />
+      <Hud hud={hud} rival={rivalHud} />
 
       {roundBanner && (
         <div

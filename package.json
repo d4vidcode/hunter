@@ -9,11 +9,12 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test": "node --test --experimental-strip-types tests/pistolDetector.test.ts tests/settings.test.ts tests/world3d.test.ts tests/progression.test.ts",
+    "test": "node --test --experimental-strip-types tests/pistolDetector.test.ts tests/settings.test.ts tests/world3d.test.ts tests/progression.test.ts tests/versus.test.ts",
     "format": "prettier --write ."
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.4.0",
+    "peerjs": "^1.5.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

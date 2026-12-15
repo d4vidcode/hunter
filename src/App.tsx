@@ -4,6 +4,7 @@ import {
   GameOverScreen,
   GameStage,
   SettingsPanel,
+  VersusLobby,
   WelcomeScreen,
 } from './components';
 import { gameReducer, initialGameState, type Difficulty } from './game/gameState';
@@ -27,6 +28,15 @@ import {
   type ProgressionState,
 } from './game/achievements';
 import { codigoSemilla, semillaDelDia } from './game/seed';
+import {
+  aplicarSnapshot,
+  rivalHudDesdeSnapshot,
+  semillaVersus,
+  SNAPSHOT_VACIO,
+  type VersusMessage,
+  type VersusRivalHud,
+  type VersusSnapshot,
+} from './game/versus';
 import { isDogSkinUnlocked, type DogSkinId } from './game/skins';
 import {
   playCatchSound,
@@ -57,6 +67,7 @@ import {
 import { useCamera } from './hooks/useCamera';
 import { useGameLoop } from './hooks/useGameLoop';
 import { useHandTracking } from './hooks/useHandTracking';
+import { useVersus } from './hooks/useVersus';
 import { usePistolTrigger } from './hooks/usePistolTrigger';
 import { mergeRecoilConfig, RECOIL_CONFIG } from './vision/pistolDetector';
 import type { GamePhase, HudState, RoundBanner } from './types';
@@ -179,9 +190,10 @@ export default function App() {
   // A dónde volver tras recalibrar: partida normal o práctica (Fase 6C).
   const afterCalibrationRef = useRef<'playing' | 'practice'>('playing');
   // Semilla pendiente (reto diario/código) que se aplicará al terminar la calibración.
-  const pendingSeedRef = useRef<{ seed: number | null; daily: boolean }>({
+  const pendingSeedRef = useRef<{ seed: number | null; daily: boolean; versus: boolean }>({
     seed: null,
     daily: false,
+    versus: false,
   });
 
   const isPointerMode = settings.controlMode === 'puntero';
@@ -256,7 +268,7 @@ export default function App() {
   // Empieza (o reinicia) la partida: limpia pausas/banner y da margen de tracking.
   // Con semilla (reto diario/código compartido) la secuencia de apariciones es determinista.
   const beginGame = useCallback(
-    (seed?: number | null, daily = false) => {
+    (seed?: number | null, daily = false, versus = false) => {
       const semilla = typeof seed === 'number' ? seed : null;
       setIsPaused(false);
       setIsAutoPaused(false);
@@ -265,7 +277,13 @@ export default function App() {
       setRoundBanner(null);
       setHighlightEntryKey(null);
       lastHandSeenRef.current = performance.now();
-      dispatch({ type: 'START_GAME', difficulty, seed: semilla, daily: semilla !== null && daily });
+      dispatch({
+        type: 'START_GAME',
+        difficulty,
+        seed: semilla,
+        daily: semilla !== null && daily,
+        versus,
+      });
       setPhase('playing');
     },
     [difficulty],
@@ -317,8 +335,8 @@ export default function App() {
       return;
     }
     const pendiente = pendingSeedRef.current;
-    pendingSeedRef.current = { seed: null, daily: false };
-    beginGame(pendiente.seed, pendiente.daily);
+    pendingSeedRef.current = { seed: null, daily: false, versus: false };
+    beginGame(pendiente.seed, pendiente.daily, pendiente.versus);
   }, [beginGame, beginPractice]);
 
   // Mano visible: refresca el temporizador y reanuda si fue pausa automática.
@@ -559,7 +577,7 @@ export default function App() {
     }
     const ok = await start();
     if (ok) {
-      pendingSeedRef.current = { seed: null, daily: false };
+      pendingSeedRef.current = { seed: null, daily: false, versus: false };
       lastHandSeenRef.current = performance.now();
       afterCalibrationRef.current = 'playing';
       calibrationStartRef.current = 0;
@@ -572,15 +590,15 @@ export default function App() {
   // Partida con semilla (reto diario o código compartido): calibra igual que
   // la normal y aplica la semilla al empezar (startAfterCalibration).
   const beginSeededPlay = useCallback(
-    async (seed: number, daily: boolean) => {
+    async (seed: number, daily: boolean, versus = false) => {
       precargarAudio();
       if (isPointerMode) {
-        beginGame(seed, daily);
+        beginGame(seed, daily, versus);
         return;
       }
       const ok = await start();
       if (ok) {
-        pendingSeedRef.current = { seed, daily };
+        pendingSeedRef.current = { seed, daily, versus };
         lastHandSeenRef.current = performance.now();
         afterCalibrationRef.current = 'playing';
         calibrationStartRef.current = 0;
@@ -600,6 +618,141 @@ export default function App() {
     },
     [beginSeededPlay],
   );
+
+  // --- Modo versus 1vs1 a distancia: salas por código (PeerJS/WebRTC) ---
+  const [showVersusLobby, setShowVersusLobby] = useState(false);
+  const [versusActivo, setVersusActivo] = useState(false);
+  const [rivalSnapshot, setRivalSnapshot] = useState<VersusSnapshot>(SNAPSHOT_VACIO);
+  const [rematchRequested, setRematchRequested] = useState(false);
+  const rivalSeqRef = useRef(-1);
+  const rivalSnapshotRef = useRef<VersusSnapshot>(SNAPSHOT_VACIO);
+  const scoreSeqRef = useRef(0);
+  const versusActivoRef = useRef(false);
+  useEffect(() => {
+    versusActivoRef.current = versusActivo;
+  }, [versusActivo]);
+
+  const reiniciarEstadoVersus = useCallback(() => {
+    rivalSeqRef.current = -1;
+    scoreSeqRef.current = 0;
+    rivalSnapshotRef.current = SNAPSHOT_VACIO;
+    setRivalSnapshot(SNAPSHOT_VACIO);
+    setRematchRequested(false);
+    setVersusActivo(true);
+  }, []);
+
+  const versusMessageHandlerRef = useRef<(mensaje: VersusMessage) => void>(() => undefined);
+  const versus = useVersus({
+    onMessage: (mensaje) => versusMessageHandlerRef.current(mensaje),
+  });
+  const {
+    status: versusStatus,
+    role: versusRole,
+    roomCode: versusRoomCode,
+    error: versusError,
+    peerLeft: versusPeerLeft,
+    createRoom: createRoomVersus,
+    joinRoom: joinRoomVersus,
+    send: versusSend,
+    close: versusClose,
+  } = versus;
+
+  // Manejador de mensajes del rival: se refresca en cada render para leer
+  // siempre el rol y las refs más recientes (el canal puede recibir en cualquier momento).
+  versusMessageHandlerRef.current = (mensaje) => {
+    switch (mensaje.type) {
+      case 'start':
+        // El anfitrión arranca la partida: misma semilla, con cámara/calibración propia.
+        reiniciarEstadoVersus();
+        setShowVersusLobby(false);
+        void beginSeededPlay(mensaje.seed, false, true);
+        break;
+      case 'rematch':
+        // Revancha inmediata: la cámara y la calibración ya están listas.
+        reiniciarEstadoVersus();
+        setShowVersusLobby(false);
+        beginGame(mensaje.seed, false, true);
+        break;
+      case 'score': {
+        const aplicado = aplicarSnapshot(rivalSnapshotRef.current, rivalSeqRef.current, mensaje);
+        if (aplicado) {
+          rivalSeqRef.current = aplicado.seq;
+          rivalSnapshotRef.current = aplicado.snapshot;
+          setRivalSnapshot(aplicado.snapshot);
+        }
+        break;
+      }
+      case 'rematch-request':
+        if (
+          versusRole === 'host' &&
+          versusActivoRef.current &&
+          gameStateRef.current.status === 'gameover'
+        ) {
+          const seed = semillaVersus();
+          versusSend({ type: 'rematch', seed });
+          reiniciarEstadoVersus();
+          beginGame(seed, false, true);
+        }
+        break;
+      case 'leave':
+        break;
+    }
+  };
+
+  // El anfitrión pulsa «Empezar»: reparte la semilla al rival y entra a jugar.
+  const handleVersusStart = useCallback(() => {
+    const seed = semillaVersus();
+    versusSend({ type: 'start', seed });
+    reiniciarEstadoVersus();
+    setShowVersusLobby(false);
+    void beginSeededPlay(seed, false, true);
+  }, [versusSend, reiniciarEstadoVersus, beginSeededPlay]);
+
+  // Botón de revancha en la pantalla de fin de partida versus.
+  const handleVersusRetry = useCallback(() => {
+    if (versusRole === 'host') {
+      const seed = semillaVersus();
+      versusSend({ type: 'rematch', seed });
+      reiniciarEstadoVersus();
+      beginGame(seed, false, true);
+    } else {
+      versusSend({ type: 'rematch-request' });
+      setRematchRequested(true);
+    }
+  }, [versusRole, versusSend, reiniciarEstadoVersus, beginGame]);
+
+  // Sincroniza mi marcador con el rival en cada cambio visible (seq creciente).
+  useEffect(() => {
+    if (!versusActivo || phase !== 'playing') {
+      return;
+    }
+    scoreSeqRef.current += 1;
+    versusSend({
+      type: 'score',
+      seq: scoreSeqRef.current,
+      score: gameState.score,
+      round: gameState.round,
+      hits: gameState.hits,
+      finished: gameState.status === 'gameover',
+    });
+  }, [
+    versusActivo,
+    phase,
+    gameState.score,
+    gameState.round,
+    gameState.hits,
+    gameState.status,
+    versusSend,
+  ]);
+
+  // Chip del rival para el HUD (memoizado por sus campos visibles).
+  const rivalHud = useMemo<VersusRivalHud | null>(() => {
+    if (!versusActivo) {
+      return null;
+    }
+    const base = rivalHudDesdeSnapshot(rivalSnapshot);
+    return base ? { ...base, desconectado: versusPeerLeft } : null;
+  }, [versusActivo, rivalSnapshot, versusPeerLeft]);
 
   // Práctica (Fase 6C): pide cámara y entra directo, sin pasar por calibración.
   const handlePractice = useCallback(async () => {
@@ -630,6 +783,12 @@ export default function App() {
   }, [phase]);
 
   const handleStopCamera = useCallback(() => {
+    if (versusActivoRef.current) {
+      versusSend({ type: 'leave' });
+      versusClose();
+      setVersusActivo(false);
+      setShowVersusLobby(false);
+    }
     stop();
     dispatch({ type: 'RESET' });
     setShowSettings(false);
@@ -639,7 +798,7 @@ export default function App() {
     setCalibrationProgress(0);
     calibrationStartRef.current = 0;
     setPhase('welcome');
-  }, [stop]);
+  }, [stop, versusSend, versusClose]);
 
   const handleTogglePause = useCallback(() => {
     if (isPaused) {
@@ -745,6 +904,12 @@ export default function App() {
             highlightKey={highlightEntryKey}
             seedCode={gameState.seed !== null ? codigoSemilla(gameState.seed) : null}
             nuevosLogros={newlyUnlocked}
+            versus={
+              versusActivo
+                ? { rival: rivalSnapshot, peerLeft: versusPeerLeft, revanchaSolicitada: rematchRequested }
+                : null
+            }
+            onRematch={versusActivo ? handleVersusRetry : undefined}
             onSaveScore={handleSaveScore}
             onRetry={() => beginGame(gameState.seed, gameState.daily)}
             onHome={handleStopCamera}
@@ -794,6 +959,7 @@ export default function App() {
           onPointerShoot={handlePointerShoot}
           settingsOpen={showSettings}
           wind={gameState.wind}
+          rivalHud={rivalHud}
         />
         {settingsPanel}
       </>
@@ -813,6 +979,12 @@ export default function App() {
           leaderboard={leaderboard}
           canSaveScore={entraEnLeaderboard(gameState.score, leaderboard)}
           highlightKey={highlightEntryKey}
+          versus={
+            versusActivo
+              ? { rival: rivalSnapshot, peerLeft: versusPeerLeft, revanchaSolicitada: rematchRequested }
+              : null
+          }
+          onRematch={versusActivo ? handleVersusRetry : undefined}
           onSaveScore={handleSaveScore}
           onRetry={() => beginGame(gameState.seed, gameState.daily)}
           onHome={handleStopCamera}
@@ -863,6 +1035,28 @@ export default function App() {
         controlMode={settings.controlMode}
         onControlModeChange={(mode) => updateSettings({ controlMode: mode })}
       />
+      <button
+        type="button"
+        onClick={() => setShowVersusLobby(true)}
+        className="font-pixel fixed right-4 bottom-4 z-40 cursor-pointer rounded-full bg-purple-600 px-5 py-3 text-sm font-black text-white shadow-lg ring-2 ring-white/40 transition hover:bg-purple-500 focus-visible:ring-4 focus-visible:ring-amber-200/90 focus-visible:outline-none"
+      >
+        ⚔️ 1 VS 1
+      </button>
+      {showVersusLobby && (
+        <VersusLobby
+          status={versusStatus}
+          role={versusRole}
+          roomCode={versusRoomCode}
+          error={versusError}
+          onCreate={() => void createRoomVersus()}
+          onJoin={(codigo) => void joinRoomVersus(codigo)}
+          onStart={handleVersusStart}
+          onCancel={() => {
+            versusClose();
+            setShowVersusLobby(false);
+          }}
+        />
+      )}
       {settingsPanel}
     </>
   );

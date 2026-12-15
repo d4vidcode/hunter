@@ -57,6 +57,24 @@ pequeñas y lentas; al acercarse, grandes y rápidas).
 
 En móvil con vibración soportada, el juego vibra al disparar y al acertar.
 
+### Versus 1vs1 a distancia ⚔️
+
+Desde el botón **⚔️ 1 VS 1** de la pantalla de inicio:
+
+1. **Crea sala**: recibirás un código de 6 caracteres (sin letras ambiguas). Dáselo a tu rival.
+2. **O únete** introduciendo el código de la sala de otra persona.
+3. Cuando el rival entra, el anfitrión pulsa **▶ Empezar la partida**: el juego le envía una
+   semilla y **ambos jugáis a la vez la misma secuencia de aves** (mismo reto, duelo justo).
+4. Durante la partida, el chip **⚔️ Rival: N pts** muestra el marcador en directo del oponente.
+5. Al terminar ambos, la pantalla final declara el ganador: más puntos (desempate: ronda
+   alcanzada y aciertos). Si el rival cierra la sala, ganas por abandono.
+6. **⚔️ Revancha**: el anfitrión la inicia al instante con una semilla nueva; si eres el
+   invitado, pídesela con el botón de revancha y se reiniciará para los dos.
+
+La conexión es WebRTC directa entre navegadores vía [PeerJS](https://peerjs.com/) (broker en la
+nube solo para el primer contacto): requiere internet en ambos dispositivos, pero las imágenes de
+cámara y el desarrollo de la partida nunca pasan por ningún servidor. Sin cuentas ni registro.
+
 ### Especies
 
 | Especie    | Estado    | Abatible | Aparición base |
