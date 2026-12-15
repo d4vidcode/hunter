@@ -17,10 +17,10 @@ function Casquillo() {
   return (
     <span
       aria-hidden="true"
-      className="inline-flex h-5 w-2.5 flex-col overflow-hidden rounded-t-full shadow-sm"
+      className="inline-flex h-4 w-2 flex-col overflow-hidden rounded-t-full shadow-sm sm:h-5 sm:w-2.5"
     >
-      <span className="h-2 w-full bg-amber-300" />
-      <span className="h-3 w-full bg-red-600" />
+      <span className="h-1.5 w-full bg-amber-300 sm:h-2" />
+      <span className="h-2.5 w-full bg-red-600 sm:h-3" />
     </span>
   );
 }
@@ -41,31 +41,31 @@ export const Hud = memo(function Hud({ hud, rival = null }: HudProps) {
   return (
     <header className="font-pixel pointer-events-none absolute inset-0 z-10 text-white">
       {/* Puntuación (arriba izquierda) + munición. */}
-      <div className="absolute top-4 left-4 sm:top-5 sm:left-6">
-        <div className="rounded-xl bg-black/60 px-4 py-2 shadow-lg backdrop-blur-sm">
-          <span className="block text-[10px] tracking-widest text-white/80 uppercase sm:text-xs">
+      <div className="absolute top-3 left-3 sm:top-5 sm:left-6">
+        <div className="rounded-xl bg-black/50 px-3 py-1.5 shadow-lg backdrop-blur-sm sm:bg-black/60 sm:px-4 sm:py-2">
+          <span className="block text-[9px] tracking-widest text-white/80 uppercase sm:text-xs">
             Puntuación
           </span>
-          <p className="text-2xl leading-tight font-bold tabular-nums sm:text-3xl">
+          <p className="text-xl leading-tight font-bold tabular-nums sm:text-3xl">
             {hud.puntuacion}
           </p>
         </div>
         <div
-          className="mt-2 flex max-w-52 flex-wrap items-center gap-x-1 gap-y-1 rounded-xl bg-black/60 px-3 py-2 shadow-lg backdrop-blur-sm"
+          className="mt-1.5 flex max-w-44 flex-wrap items-center gap-x-1 gap-y-1 rounded-xl bg-black/50 px-2.5 py-1.5 shadow-lg backdrop-blur-sm sm:mt-2 sm:max-w-52 sm:bg-black/60 sm:px-3 sm:py-2"
           role="img"
           aria-label={`${hud.municion} balas restantes`}
         >
           {Array.from({ length: balasVisibles }, (_, i) => (
             <Casquillo key={i} />
           ))}
-          {balasOcultas > 0 && <span className="text-sm font-bold">+{balasOcultas}</span>}
-          <span className="ml-1 text-sm font-bold tabular-nums">×{hud.municion}</span>
+          {balasOcultas > 0 && <span className="text-xs font-bold sm:text-sm">+{balasOcultas}</span>}
+          <span className="ml-1 text-xs font-bold tabular-nums sm:text-sm">×{hud.municion}</span>
         </div>
         {hud.racha >= 2 && (
           <p
             role="status"
             aria-label={`Racha de ${hud.racha} aciertos seguidos${hud.racha >= 3 ? ' con bonus de combo' : ''}`}
-            className="mt-2 inline-block rounded-full bg-orange-500/90 px-3 py-1 text-sm font-black text-white shadow-lg backdrop-blur-sm"
+            className="mt-1.5 inline-block rounded-full bg-orange-500/90 px-2.5 py-0.5 text-xs font-black text-white shadow-lg backdrop-blur-sm sm:mt-2 sm:px-3 sm:py-1 sm:text-sm"
           >
             🔥 RACHA ×{hud.racha}
           </p>
@@ -73,15 +73,15 @@ export const Hud = memo(function Hud({ hud, rival = null }: HudProps) {
       </div>
 
       {/* Ronda (arriba centro) + patos y tiempo restantes. */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 text-center sm:top-5">
-        <div className="rounded-xl bg-black/60 px-5 py-2 shadow-lg backdrop-blur-sm">
-          <span className="block text-[10px] tracking-widest text-white/80 uppercase sm:text-xs">
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 text-center sm:top-5">
+        <div className="rounded-xl bg-black/50 px-3.5 py-1.5 shadow-lg backdrop-blur-sm sm:bg-black/60 sm:px-5 sm:py-2">
+          <span className="block text-[9px] tracking-widest text-white/80 uppercase sm:text-xs">
             Ronda
           </span>
-          <p className="text-2xl leading-tight font-bold tabular-nums sm:text-3xl">{hud.ronda}</p>
+          <p className="text-xl leading-tight font-bold tabular-nums sm:text-3xl">{hud.ronda}</p>
         </div>
         <p
-          className={`mt-2 inline-block rounded-full bg-black/60 px-3 py-1 text-sm font-bold tabular-nums shadow-lg backdrop-blur-sm ${!hud.sinTiempo && hud.tiempoRestante <= 5 ? 'text-red-400' : ''}`}
+          className={`mt-1.5 inline-block rounded-full bg-black/50 px-2.5 py-0.5 text-xs font-bold tabular-nums shadow-lg backdrop-blur-sm sm:mt-2 sm:bg-black/60 sm:px-3 sm:py-1 sm:text-sm ${!hud.sinTiempo && hud.tiempoRestante <= 5 ? 'text-red-400' : ''}`}
           aria-label={`${hud.patosRestantes} aves restantes, ${hud.sinTiempo ? 'sin límite de tiempo' : `${Math.max(0, Math.ceil(hud.tiempoRestante))} segundos`}`}
         >
           🦆 ×{hud.patosRestantes} ·{' '}
@@ -89,7 +89,7 @@ export const Hud = memo(function Hud({ hud, rival = null }: HudProps) {
         </p>
         {nivelViento > 0 && (
           <p
-            className="mt-2 ml-2 inline-block rounded-full bg-sky-700/80 px-3 py-1 text-sm font-bold text-white shadow-lg backdrop-blur-sm"
+            className="mt-1.5 ml-2 inline-block rounded-full bg-sky-700/80 px-2.5 py-0.5 text-xs font-bold text-white shadow-lg backdrop-blur-sm sm:mt-2 sm:px-3 sm:py-1 sm:text-sm"
             aria-label={`Viento hacia la ${hud.viento > 0 ? 'derecha' : 'izquierda'}, fuerza ${nivelViento} de 3`}
           >
             🌬️ {flechaViento.repeat(nivelViento)}
@@ -97,7 +97,7 @@ export const Hud = memo(function Hud({ hud, rival = null }: HudProps) {
         )}
         {rival && (
           <p
-            className="mt-2 inline-block rounded-full bg-purple-700/85 px-3 py-1 text-sm font-bold text-white shadow-lg backdrop-blur-sm"
+            className="mt-1.5 inline-block rounded-full bg-purple-700/85 px-2.5 py-0.5 text-xs font-bold text-white shadow-lg backdrop-blur-sm sm:mt-2 sm:px-3 sm:py-1 sm:text-sm"
             aria-label={
               rival.desconectado
                 ? 'El rival se ha desconectado'
@@ -112,15 +112,15 @@ export const Hud = memo(function Hud({ hud, rival = null }: HudProps) {
       </div>
 
       {/* Vidas (arriba derecha). */}
-      <div className="absolute top-4 right-4 sm:top-5 sm:right-6">
-        <div className="rounded-xl bg-black/60 px-4 py-2 text-right shadow-lg backdrop-blur-sm">
-          <span className="block text-[10px] tracking-widest text-white/80 uppercase sm:text-xs">
+      <div className="absolute top-3 right-3 sm:top-5 sm:right-6">
+        <div className="rounded-xl bg-black/50 px-3 py-1.5 text-right shadow-lg backdrop-blur-sm sm:bg-black/60 sm:px-4 sm:py-2">
+          <span className="block text-[9px] tracking-widest text-white/80 uppercase sm:text-xs">
             Vidas
           </span>
           <p
             role="img"
             aria-label={`${hud.vidas} de ${MAX_LIVES} vidas`}
-            className="text-2xl leading-tight sm:text-3xl"
+            className="text-xl leading-tight sm:text-3xl"
           >
             {corazones.map((lleno, i) => (
               <span key={i} aria-hidden="true" className={lleno ? 'text-red-500' : 'text-white/25'}>

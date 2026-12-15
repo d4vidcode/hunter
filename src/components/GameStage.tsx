@@ -531,7 +531,7 @@ export function GameStage({
           className="round-banner-animation pointer-events-none absolute inset-x-0 top-[28%] z-20 flex justify-center px-6"
         >
           <p
-            className={`rounded-3xl px-10 py-4 text-center text-5xl font-black tracking-wide shadow-2xl sm:text-7xl ${
+            className={`rounded-3xl px-6 py-3 text-center text-3xl font-black tracking-wide shadow-2xl sm:px-10 sm:py-4 sm:text-7xl ${
               roundBanner.kind === 'perfect'
                 ? 'bg-emerald-400 text-emerald-950'
                 : roundBanner.kind === 'fail'
@@ -547,7 +547,7 @@ export function GameStage({
       {practice && (
         <p
           role="status"
-          className="pointer-events-none absolute inset-x-0 bottom-20 z-10 text-center text-sm font-black tracking-widest text-amber-300 uppercase drop-shadow-lg"
+          className="pointer-events-none absolute inset-x-0 bottom-16 z-10 text-center text-xs font-black tracking-widest text-amber-300 uppercase drop-shadow-lg sm:bottom-20 sm:text-sm"
         >
           🎯 Práctica · sin rondas ni vidas · S = ajustes
         </p>
@@ -606,7 +606,7 @@ export function GameStage({
         </div>
       )}
 
-      <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between px-6 py-4">
+      <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between px-3 py-2 sm:px-6 sm:py-4">
         <div className="flex flex-col items-start gap-2">
           {showDebug && (
             <div className="w-64 space-y-2 rounded-2xl bg-black/60 px-4 py-3 font-mono text-xs text-lime-300 backdrop-blur-sm">
@@ -651,25 +651,25 @@ export function GameStage({
           )}
           <p
             role="status"
-            className="flex items-center gap-2 rounded-full bg-black/50 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm"
+            className="flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"
           >
             <span
               aria-hidden="true"
-              className={`h-2.5 w-2.5 rounded-full ${pointerMode ? 'animate-pulse bg-amber-400' : isCameraReady ? 'animate-pulse bg-green-400' : 'bg-red-500'}`}
+              className={`h-2 w-2 rounded-full sm:h-2.5 sm:w-2.5 ${pointerMode ? 'animate-pulse bg-amber-400' : isCameraReady ? 'animate-pulse bg-green-400' : 'bg-red-500'}`}
             />
             {pointerMode ? 'Ratón/táctil' : isCameraReady ? 'Cámara activa' : 'Cámara inactiva'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {onOpenSettings && (
             <button
               type="button"
               onClick={onOpenSettings}
               aria-label="Abrir ajustes (tecla S)"
-              className="cursor-pointer rounded-full bg-white px-5 py-2.5 text-sm font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300"
+              className="cursor-pointer rounded-full bg-white px-3.5 py-2 text-base font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-5 sm:py-2.5 sm:text-sm"
             >
-              ⚙ Ajustes
+              ⚙<span className="hidden sm:inline"> Ajustes</span>
             </button>
           )}
           <button
@@ -677,25 +677,28 @@ export function GameStage({
             onClick={onToggleMute}
             aria-pressed={isMuted}
             aria-label={isMuted ? 'Activar sonido' : 'Silenciar sonido'}
-            className="cursor-pointer rounded-full bg-white px-5 py-2.5 text-sm font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300"
+            className="cursor-pointer rounded-full bg-white px-3.5 py-2 text-base font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-5 sm:py-2.5 sm:text-sm"
           >
-            {isMuted ? '🔇 Sonido' : '🔊 Silencio'}
+            {isMuted ? '🔇' : '🔊'}
+            <span className="hidden sm:inline"> {isMuted ? 'Sonido' : 'Silencio'}</span>
           </button>
           <button
             type="button"
             onClick={onTogglePause}
             aria-pressed={isPaused}
-            className="cursor-pointer rounded-full bg-amber-400 px-5 py-2.5 text-sm font-bold text-amber-950 shadow-lg transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200"
+            aria-label={isPaused ? 'Reanudar partida' : 'Pausar partida'}
+            className="cursor-pointer rounded-full bg-amber-400 px-3.5 py-2 text-base font-bold text-amber-950 shadow-lg transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200 sm:px-5 sm:py-2.5 sm:text-sm"
           >
-            {isPaused ? 'Reanudar' : 'Pausar'}
+            {isPaused ? '▶' : '⏸'}
+            <span className="hidden sm:inline"> {isPaused ? 'Reanudar' : 'Pausar'}</span>
           </button>
           <button
             type="button"
             onClick={onStopCamera}
             aria-label={pointerMode ? 'Salir al inicio' : 'Detener la cámara y salir al inicio'}
-            className="cursor-pointer rounded-full bg-red-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300"
+            className="cursor-pointer rounded-full bg-red-600 px-3.5 py-2 text-base font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300 sm:px-5 sm:py-2.5 sm:text-sm"
           >
-            {pointerMode ? 'Salir' : 'Detener cámara'}
+            ✕<span className="hidden sm:inline"> {pointerMode ? 'Salir' : 'Detener cámara'}</span>
           </button>
         </div>
       </div>
