@@ -41,9 +41,8 @@ import { isDogSkinUnlocked, type DogSkinId } from './game/skins';
 import {
   playCatchSound,
   playDogBarkSound,
-  playDogLaughSound,
+  playDogHurtSound,
   playDogSniffSound,
-  playDogYelpSound,
   playEscapeSound,
   playFailSound,
   playHitSound,
@@ -409,10 +408,12 @@ export default function App() {
         playHitSound(isMuted, actual.streak);
         vibrar(50);
       }
-      const perroAlcanzado = prev.dog?.state === 'walking' && actual.dog?.state === 'laughing';
+      const perroAlcanzado =
+        (prev.dog?.state === 'walking' || prev.dog?.state === 'retrieving') &&
+        actual.dog?.state === 'yelping';
       if (perroAlcanzado) {
-        // El impacto al perro risueño ya lo resolvió la bala en el motor.
-        playDogLaughSound(isMuted);
+        // El impacto al perro ya lo resolvió la bala en el motor: ladra y se queja.
+        playDogHurtSound(isMuted);
         vibrar([70, 40, 70]);
       }
       // Ladrido al aparecer paseando y al lanzarse a por un ave que cae.
@@ -421,10 +422,6 @@ export default function App() {
         (prev.dog?.state === 'walking' && actual.dog?.state === 'retrieving')
       ) {
         playDogBarkSound(isMuted);
-      }
-      // Quejido al pasar de reírse a huir.
-      if (prev.dog?.state === 'laughing' && actual.dog?.state === 'fleeing') {
-        playDogYelpSound(isMuted);
       }
       // Olfateo periódico mientras pasea o espera bajo el ave que cae.
       const olfateando =

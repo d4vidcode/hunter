@@ -201,7 +201,7 @@ export function playDogBarkSound(muted: boolean): void {
   }
 }
 
-/** Perro que huye tras reírse: quejido descendente. */
+/** Quejido corto y descendente del perro. */
 export function playDogYelpSound(muted: boolean): void {
   if (muted) return;
   const audio = getContext();
@@ -240,14 +240,19 @@ export function playRoundClearSound(muted: boolean): void {
   }
 }
 
-/** Perro alcanzado: graznido descendente de burla. */
-export function playDogLaughSound(muted: boolean): void {
+/** Perro alcanzado: ladrido de sobresalto y dos quejidos descendentes («¡AUUU!»). */
+export function playDogHurtSound(muted: boolean): void {
   if (muted) return;
   const audio = getContext();
   if (!audio) return;
   try {
-    tono(audio, 500, 180, 0.3, 'square', 0.09);
-    tono(audio, 420, 150, 0.25, 'square', 0.07, 0.12);
+    // Ladrido brusco inicial.
+    ruido(audio, 0.08, 1500, 500, 'bandpass', 0.3, 0, 1.5);
+    tono(audio, 360, 140, 0.09, 'sawtooth', 0.16, 0);
+    // Dos quejidos «¡AUUU!» descendentes.
+    tono(audio, 850, 320, 0.18, 'sine', 0.13, 0.1);
+    tono(audio, 780, 280, 0.2, 'sine', 0.13, 0.3);
+    tono(audio, 700, 260, 0.14, 'square', 0.05, 0.32);
   } catch {
     // Sin audio disponible.
   }

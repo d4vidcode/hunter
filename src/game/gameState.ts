@@ -561,15 +561,20 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         const movida = stepBullet(bullet, action.deltaTime);
         let consumida = false;
 
-        if (dogTrasBalas?.state === 'walking') {
+        if (dogTrasBalas?.state === 'walking' || dogTrasBalas?.state === 'retrieving') {
           const cruce = planeCrossing(bullet.position, movida.position, WORLD.dogZ);
           if (cruce) {
             const pantalla = project(cruce);
             if (dogContainsPoint(dogTrasBalas, pantalla.x, pantalla.y)) {
+              // Alcanzado: se queja («¡AUUU!»), suelta el ave si la llevaba y huye.
               dogTrasBalas = {
                 ...dogTrasBalas,
-                state: 'laughing' as const,
+                state: 'yelping' as const,
                 stateSince: action.now,
+                carryingId: null,
+                queueIds: [],
+                carriedIds: [],
+                hasCaught: false,
               };
               effects = [
                 ...effects,

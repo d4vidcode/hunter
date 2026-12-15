@@ -125,7 +125,7 @@ export {
   musicParamsForRound,
   playCatchSound,
   playDogBarkSound,
-  playDogLaughSound,
+  playDogHurtSound,
   playDogSniffSound,
   playDogYelpSound,
   playEscapeSound,

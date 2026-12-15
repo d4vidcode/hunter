@@ -875,8 +875,8 @@ export function drawDog(
   // emergencia y el espejo se aplican al volcar, fuera del buffer.
   const moviendose = Math.abs(dog.vx) > 0.001;
   const claveBase =
-    dog.state === 'laughing'
-      ? `laugh:${Math.floor(now / 110) % 2}`
+    dog.state === 'yelping'
+      ? `yelp:${Math.floor(now / 110) % 2}`
       : dog.state === 'fleeing'
         ? `flee:${Math.floor(now / 75) % 2}`
         : dog.state === 'retrieving' && dog.hasCaught
@@ -1016,8 +1016,8 @@ export function drawDog(
   const groundY = 39;
   const isMoving = Math.abs(dog.vx) > 0.001;
 
-  if (dog.state === 'laughing') {
-    // --- POSE: RIENDO DE CUERPO COMPLETO ---
+  if (dog.state === 'yelping') {
+    // --- POSE: QUEJÁNDOSE («¡AUUU!») DE CUERPO COMPLETO ---
     const frame = Math.floor(now / 110) % 2;
     const bounce = frame === 0 ? 0 : -1;
 
@@ -1342,8 +1342,8 @@ export function drawDog(
   // BOCADILLO RETRO (ESTILO NES)
   // =========================================================================
   const textoBurbuja =
-    dog.state === 'laughing'
-      ? '¡JAJA!'
+    dog.state === 'yelping'
+      ? '¡AUUU! ¡AUUU!'
       : dog.state === 'retrieving' &&
           dog.hasCaught &&
           now - dog.stateSince < DOG_RETRIEVE_SHOW_MS

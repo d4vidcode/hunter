@@ -1,9 +1,9 @@
-export type DogState = 'walking' | 'laughing' | 'fleeing' | 'retrieving';
+export type DogState = 'walking' | 'yelping' | 'fleeing' | 'retrieving';
 
 import { GAME_CONFIG } from './config.ts';
 import type { RandomFn } from './seed.ts';
 
-/** Perro risueño (parodia): cruza por el suelo y se ríe si le disparas. */
+/** Perro del juego: cruza por el suelo, recoge las aves abatidas y se queja si le disparas. */
 export interface Dog {
   /** Posición normalizada de pantalla [0,1] (centro del sprite). */
   x: number;
@@ -31,8 +31,8 @@ export const DOG_Y = 0.88;
 /** Puntos que restan si alcanzas al perro. */
 export const DOG_PENALTY = GAME_CONFIG.dogPenalty;
 
-/** Cuánto dura la carcajada antes de huir. */
-export const DOG_LAUGH_MS = 900;
+/** Cuánto dura el quejido («¡AUUU!») tras ser alcanzado antes de huir. */
+export const DOG_YELP_MS = 900;
 
 /** Cuánto muestra el perro el ave atrapada antes de salir llevándosela. */
 export const DOG_RETRIEVE_SHOW_MS = 700;
@@ -118,7 +118,7 @@ export function enqueueRetrieval(dog: Dog, duckId: number, now: number): Dog {
 
 /**
  * Avanza el perro un delta (segundos). Devuelve null cuando sale de pantalla.
- * Tras reírse (penalización ya aplicada al dispararle), huye rápidamente.
+ * Tras quejarse (penalización ya aplicada al dispararle), huye rápidamente.
  * En `retrieving` persigue a `targetX` (punto de interceptación del ave que
  * cae) con aceleración suave; al atraparla frena, la muestra un instante y
  * o trota a por la siguiente ave de la cola o sale por el lateral cercano.
@@ -129,8 +129,8 @@ export function updateDog(
   now: number,
   targetX?: number | null,
 ): Dog | null {
-  if (dog.state === 'laughing') {
-    if (now - dog.stateSince < DOG_LAUGH_MS) {
+  if (dog.state === 'yelping') {
+    if (now - dog.stateSince < DOG_YELP_MS) {
       return dog;
     }
     return {

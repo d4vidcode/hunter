@@ -49,9 +49,10 @@ pequeñas y lentas; al acercarse, grandes y rápidas).
    con los deslizadores de **Frecuencia de aves**.
 10. **Ave dorada**: un pato dorado vale ×5 puntos y vuela más rápido (en modo difícil aparece
     mucho; en normal, raramente). Su frecuencia también es ajustable.
-11. **¡No dispares al perro!** 🐕 Cruza el suelo un perro risueño dibujado por código que se
-    esconde entre la hierba. Si le alcanzas, pierdes 100 puntos y se ríe de ti («¡JAJA!»)
-    antes de huir.
+11. **¡No dispares al perro!** 🐕 Cruza el suelo un perro dibujado por código que se esconde
+    entre la hierba y recoge las aves abatidas. Si le alcanzas —también mientras las recoge—
+    reacciona con un ladrido sobresaltado y un quejido («¡AUUU! ¡AUUU!»): pierdes 100 puntos,
+    el perro suelta el ave y huye.
 12. Al terminar, si tu puntuación entra en el **top 5 local**, puedes guardar tu nombre en el
     leaderboard (también visible en la pantalla de inicio).
 
