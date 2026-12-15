@@ -925,6 +925,7 @@ export default function App() {
           onStopCamera={handleStopCamera}
           handLandmarks={handTracking.landmarks}
           showDebug={showDebug}
+          onToggleDebug={() => setShowDebug((v) => !v)}
           detectionFps={handTracking.fps}
           isHandModelLoaded={handTracking.isLoaded}
           handTrackingError={handTracking.error}

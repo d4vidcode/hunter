@@ -62,6 +62,8 @@ interface GameStageProps {
   handLandmarks: NormalizedLandmark[][] | null;
   /** true si el modo debug (tecla D) está activado. */
   showDebug: boolean;
+  /** Alterna el overlay de depuración (botón 🐞; en escritorio equivale a la tecla D). */
+  onToggleDebug?: () => void;
   /** FPS de detección para el chip de debug. */
   detectionFps: number;
   /** true cuando el modelo de manos está cargado. */
@@ -143,6 +145,7 @@ export function GameStage({
   onStopCamera,
   handLandmarks,
   showDebug,
+  onToggleDebug,
   detectionFps,
   isHandModelLoaded,
   handTrackingError,
@@ -262,7 +265,13 @@ export function GameStage({
     };
     ajustar();
     window.addEventListener('resize', ajustar);
-    return () => window.removeEventListener('resize', ajustar);
+    // En móvil la barra de URL cambia el alto útil sin un resize de ventana
+    // fiable: el visualViewport avisa también de esos cambios.
+    window.visualViewport?.addEventListener('resize', ajustar);
+    return () => {
+      window.removeEventListener('resize', ajustar);
+      window.visualViewport?.removeEventListener('resize', ajustar);
+    };
   }, []);
   const canvasSize = useMemo(
     () => ({
@@ -272,8 +281,10 @@ export function GameStage({
     [baseSize, perfScale],
   );
 
-  // Dibujo debug: landmarks + conexiones, con espejado y mapeo object-cover.
-  useEffect(() => {
+  // Dibujo del frame completo. useLayoutEffect (no useEffect): se ejecuta ANTES
+  // del pintado, así un cambio de tamaño del backing (resize de móvil, escala
+  // adaptativa) nunca deja un frame transparente sobre el vídeo de la cámara.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
@@ -284,6 +295,10 @@ export function GameStage({
     }
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Fondo opaco siempre primero: si la escena fallara al dibujar, el lienzo
+    // nunca queda transparente y la cámara no se ve a través de él.
+    ctx.fillStyle = '#4fa8f8';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     // Sprites sin suavizar: al escalar imágenes píxel-art (R3) quedan duros.
     ctx.imageSmoothingEnabled = false;
     framesRenderRef.current += 1;
@@ -659,6 +674,21 @@ export function GameStage({
             />
             {pointerMode ? 'Ratón/táctil' : isCameraReady ? 'Cámara activa' : 'Cámara inactiva'}
           </p>
+          {onToggleDebug && (
+            <button
+              type="button"
+              onClick={onToggleDebug}
+              aria-pressed={showDebug}
+              aria-label={showDebug ? 'Ocultar depuración' : 'Mostrar depuración (tecla D)'}
+              className={`cursor-pointer rounded-full px-2.5 py-1 text-xs font-bold shadow-lg backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-3 sm:py-1.5 ${
+                showDebug
+                  ? 'bg-amber-400 text-amber-950 hover:bg-amber-300'
+                  : 'bg-black/50 text-white hover:bg-black/70'
+              }`}
+            >
+              🐞<span className="hidden sm:inline"> Debug</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">

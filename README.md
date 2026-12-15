@@ -117,7 +117,7 @@ sobre esa base. Cada especie tiene su sprite pixel-art con aleteo propio en
 | `P`   | Pausar / reanudar                                                |
 | `M`   | Silenciar / activar sonido                                       |
 | `S`   | Ajustes (sensibilidad, facilidad, volumen, zurdo, aves y reglas) |
-| `D`   | Modo debug (landmarks, FPS de tracking y de render)              |
+| `D`   | Modo debug (landmarks, FPS de tracking y de render; botón 🐞 en pantalla en móvil) |
 | `G`   | Debug del mundo 3D (rayo, esferas, profundidad)                  |
 
 ## Requisitos
