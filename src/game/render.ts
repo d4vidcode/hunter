@@ -866,8 +866,13 @@ export function drawDog(
 
   // Elevamos sobre la línea del césped para que se vea de cuerpo completo por encima
   const grassOffset = Math.round(height * 0.045);
-  const x = Math.round(dog.x * width);
-  const y = Math.round(dog.y * height - grassOffset + subidaRetrieving);
+  // Al quejarse («¡AUUU!») el perro salta del susto y se sacude: el desplazamiento
+  // se aplica al volcar el sprite (fuera del buffer) para que siempre se mueva.
+  const saltoYelp =
+    dog.state === 'yelping' ? Math.round(Math.abs(Math.sin((now - dog.stateSince) / 95)) * px * 2.5) : 0;
+  const sacudidaX = dog.state === 'yelping' ? Math.round(Math.sin(now / 45) * px * 0.8) : 0;
+  const x = Math.round(dog.x * width) + sacudidaX;
+  const y = Math.round(dog.y * height - grassOffset + subidaRetrieving) - saltoYelp;
 
   // Buffer cacheado por pose/frame: el sprite solo depende de los periodos
   // discretos de cada pose (110/115/75/130 ms), así que el pase de contorno
@@ -1017,76 +1022,72 @@ export function drawDog(
   const isMoving = Math.abs(dog.vx) > 0.001;
 
   if (dog.state === 'yelping') {
-    // --- POSE: QUEJÁNDOSE («¡AUUU!») DE CUERPO COMPLETO ---
+    // --- POSE: SUSTO («¡AUUU!») — salto con patas colgando, ladrando ---
     const frame = Math.floor(now / 110) % 2;
-    const bounce = frame === 0 ? 0 : -1;
+    const jump = frame === 0 ? 0 : -2;
+    const pataColgando = frame === 0 ? 0 : 2;
 
-    // Patas traseras firmes
-    drawLeg(14, 24, 12, 31, 11, groundY, C.furDark, C.outline, 3.2);
-    drawLeg(17, 24, 16, 31, 16, groundY, C.furMain, C.furDark, 3.5);
-    // Pata delantera izquierda apoyada
-    drawLeg(31, 25, 31, 32, 32, groundY, C.furDark, C.outline, 3.0);
+    // Patas colgando: no llegan al suelo porque el perro salta del susto
+    drawLeg(14, 24 + jump, 13, 30 + jump + pataColgando, 12, groundY - 5 + pataColgando, C.furDark, C.outline, 3.2);
+    drawLeg(17, 24 + jump, 16, 30 + jump, 15, groundY - 4 + pataColgando, C.furMain, C.furDark, 3.5);
+    drawLeg(31, 25 + jump, 31, 30 + jump + pataColgando, 32, groundY - 5 + pataColgando, C.furDark, C.outline, 3.0);
+    drawLeg(29, 25 + jump, 29, 30 + jump, 28, groundY - 4 + pataColgando, C.furMain, C.furDark, 3.3);
 
-    // Cola levantada moviéndose
+    // Cola metida entre las patas (susto)
     pPoly(
       [
-        [10, 21],
-        [12, 23],
-        [6, 14 + frame],
-        [4, 15 + frame],
+        [12, 22 + jump],
+        [15, 24 + jump],
+        [13, 30 + jump],
+        [10, 27 + jump],
       ],
       C.furMain,
     );
 
-    // Torso erguido y pecho
-    pEllipse(23, 22 + bounce, 11, 6.5, C.furMain);
-    pEllipse(22, 18 + bounce, 8, 2.5, C.furLight); // Brillo en el lomo
-    pEllipse(30, 23 + bounce, 5, 5.5, C.furMain); // Pecho
+    // Torso erguido hacia atrás
+    pEllipse(23, 22 + jump, 11, 6.5, C.furMain);
+    pEllipse(22, 18 + jump, 8, 2.5, C.furLight);
+    pEllipse(30, 23 + jump, 5, 5.5, C.furMain);
 
     // Collar rojo + chapa dorada
     pPoly(
       [
-        [29, 15 + bounce],
-        [33, 15 + bounce],
-        [35, 22 + bounce],
-        [31, 22 + bounce],
+        [29, 15 + jump],
+        [33, 15 + jump],
+        [35, 22 + jump],
+        [31, 22 + jump],
       ],
       C.collar,
     );
-    pRect(34, 21 + bounce, 2, 2, C.gold);
+    pRect(34, 21 + jump, 2, 2, C.gold);
 
-    // Cabeza de sabueso inclinada hacia atrás riendo
-    pEllipse(37, 13 + bounce, 6.5, 5.5, C.furMain);
-    pEllipse(37, 9 + bounce, 4, 2, C.furLight); // Frente
+    // Cabeza echada hacia atrás, ladrando al cielo
+    pEllipse(36, 12 + jump, 6.5, 5.5, C.furMain);
+    pEllipse(36, 8 + jump, 4, 2, C.furLight);
 
-    // Hocico blanco abierto en carcajada
-    pEllipse(45, 13 + bounce, 5.2, 3.2, C.muzzle);
-    pEllipse(49, 11 + bounce, 1.8, 1.4, C.earBlack); // Nariz
+    // Hocico apuntando arriba
+    pEllipse(43, 10 + jump, 5.2, 3.2, C.muzzle);
+    pEllipse(47, 8 + jump, 1.8, 1.4, C.earBlack); // Nariz
 
-    // Boca abierta con interior oscuro y lengua salmón
-    pEllipse(44, 16.5 + bounce, 4.2, 2.5, C.earBlack);
-    pEllipse(45, 17.2 + bounce, 3.0, 1.6, C.tongue);
+    // Boca: frame 0 muy abierta ladrando; frame 1 se cierra (alterna a 110 ms)
+    if (frame === 0) {
+      pEllipse(42, 14.5 + jump, 4.6, 3.4, C.earBlack);
+      pEllipse(43, 15.8 + jump, 3.2, 2.0, C.tongue);
+    } else {
+      pEllipse(42, 13.5 + jump, 3.6, 1.6, C.earBlack);
+      pEllipse(43, 14.2 + jump, 2.4, 0.9, C.tongue);
+    }
 
-    // Ojo cerrado feliz en arco (^ ^)
-    pRect(38, 11 + bounce, 1, 1, C.earBlack);
-    pRect(39, 10 + bounce, 2, 1, C.earBlack);
-    pRect(41, 11 + bounce, 1, 1, C.earBlack);
+    // Ojo apretado en aspa (dolor/susto)
+    pRect(37, 10 + jump, 1, 1, C.earBlack);
+    pRect(38, 11 + jump, 1, 1, C.earBlack);
+    pRect(39, 10 + jump, 1, 1, C.earBlack);
+    pRect(37, 12 + jump, 1, 1, C.earBlack);
+    pRect(39, 12 + jump, 1, 1, C.earBlack);
 
-    // Oreja negra caída con brillo
-    pEllipse(33, 16 + bounce, 3.2, 7.0, C.earBlack);
-    pRect(32, 12 + bounce, 1, 6, C.earHighlight);
-
-    // Pata delantera derecha subida tapándose la boca al reír
-    pPoly(
-      [
-        [32, 24 + bounce],
-        [36, 24 + bounce],
-        [43, 17 + bounce - frame],
-        [39, 16 + bounce - frame],
-      ],
-      C.furMain,
-    );
-    pEllipse(42, 16.5 + bounce - frame, 2.5, 2.0, C.furLight);
+    // Oreja pegada hacia atrás, oscilando con el frame
+    pEllipse(31, 15 + jump + frame, 3.2, 6.0, C.earBlack);
+    pRect(30, 11 + jump + frame, 1, 5, C.earHighlight);
   } else if (dog.state === 'retrieving' && dog.hasCaught) {
     // --- POSE: LLEVÁNDOSE EL AVE EN EL HOCICO (TROTE ORGULLOSO) ---
     const frame = isMoving ? Math.floor(now / 115) % 4 : Math.floor(now / 240) % 2;
@@ -1337,6 +1338,24 @@ export function drawDog(
   const drawH = SPRITE_H * px;
   ctx.drawImage(buf, Math.round(-drawW * 0.42), Math.round(-drawH * 0.78), drawW, drawH);
   ctx.restore();
+
+  if (dog.state === 'yelping') {
+    // Estrellas de impacto orbitando la cabeza: se dibujan en cada frame (sin
+    // caché) para que la reacción se vea en movimiento continuo.
+    const t = Math.max(1, Math.round(px * 0.8));
+    const e = Math.max(2, Math.round(px * 2.2));
+    for (let i = 0; i < 3; i++) {
+      const ang = now / 140 + (i * Math.PI * 2) / 3;
+      const sxc = Math.round(x + Math.cos(ang) * drawH * 0.3);
+      const syc = Math.round(y - drawH * 0.62 + Math.sin(ang) * drawH * 0.1);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(sxc - t, syc - e - 1, t * 2, e * 2 + 2);
+      ctx.fillRect(sxc - e - 1, syc - t, e * 2 + 2, t * 2);
+      ctx.fillStyle = '#ffd23e';
+      ctx.fillRect(sxc - Math.max(1, t - 1), syc - e, Math.max(1, t - 1) * 2, e * 2);
+      ctx.fillRect(sxc - e, syc - Math.max(1, t - 1), e * 2, Math.max(1, t - 1) * 2);
+    }
+  }
 
   // =========================================================================
   // BOCADILLO RETRO (ESTILO NES)
