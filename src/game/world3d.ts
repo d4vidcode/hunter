@@ -65,8 +65,13 @@ export const WORLD = {
   gravity: 0,
   /** Radio de la esfera del pato en el mundo (incluye 1,2× de margen: apuntar bien basta). */
   duckRadius: 1.38,
-  /** Plano de profundidad del perro risueño (primer plano del suelo). */
-  dogZ: 3,
+  /**
+   * Plano donde se comprueba el impacto en el perro: el mismo de convergencia
+   * de la mira (aimConvergeZ). Ahí la trayectoria desde la yema cruza la mira,
+   * así que lo que se ve bajo la mira es lo que impacta; comprobarlo antes
+   * (p. ej. Z=3) desviaba el tiro hacia la mano y fallaba aunque apuntaras bien.
+   */
+  dogZ: 10,
   /** Puntos de estela conservados por bala. */
   trailMaxPoints: 12,
 } as const;

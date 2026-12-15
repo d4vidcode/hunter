@@ -775,6 +775,32 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
     assert.equal(huyendo.dog?.state, 'fleeing');
   });
 
+  it('con la mano desplazada, la mira sobre el perro también le alcanza (convergencia Z=10)', () => {
+    const { estado, base } = estadoConPatoFijo();
+    const conPerro: GameState = {
+      ...estado,
+      dog: {
+        ...createRetrievingDog(0.3, base, 7),
+        state: 'walking' as const,
+        vx: 0,
+        carryingId: null,
+        queueIds: [],
+        carriedIds: [],
+        hasCaught: false,
+      },
+    };
+    // Cámara: la yema está lejos a la derecha; la mira, sobre el perro (0.3, 0.88).
+    const disparado = gameReducer(conPerro, {
+      type: 'SHOOT',
+      aim: { x: 0.3, y: 0.88 },
+      muzzle: { x: 0.85, y: 0.9 },
+      now: base,
+    });
+    const alcanzado = avanzarHasta(disparado, base, (e) => e.dogHits === 1);
+    assert.equal(alcanzado.dogHits, 1);
+    assert.equal(alcanzado.dog?.state, 'yelping');
+  });
+
   it('el perro esprinta hacia el ave con aceleración y frena al llegar', () => {
     let perro = createRetrievingDog(0.2, 0, 7);
     let now = 0;

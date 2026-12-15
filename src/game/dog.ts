@@ -49,9 +49,9 @@ export const DOG_RETRIEVE_ACCEL = 7;
 /** Velocidad de salida trotando con el ave en la boca (u/s). */
 export const DOG_EXIT_SPEED = 0.42;
 
-/** Semiejes del hit-test del perro. */
-export const DOG_HIT_HALF_WIDTH = 0.075;
-export const DOG_HIT_HALF_HEIGHT = 0.085;
+/** Semiejes del hit-test del perro (generosos: apuntar al sprite basta). */
+export const DOG_HIT_HALF_WIDTH = 0.09;
+export const DOG_HIT_HALF_HEIGHT = 0.1;
 
 /** Crea un perro que entra por un lateral y cruza el suelo. */
 export function createDog(now: number, random: RandomFn = Math.random): Dog {
