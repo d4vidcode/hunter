@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import {
+  AimSmoother,
   alphaAdaptativo,
   computeGunRay,
   detectPistolGesture,
+  thumbToIndexRatioDe,
   isFingerExtended,
   mergeRecoilConfig,
   RECOIL_CONFIG,
@@ -121,6 +123,32 @@ describe('detectPistolGesture', () => {
     assert.ok(det.confidence > 0.7, `confidence=${det.confidence}`);
   });
 
+  it('pistola en un borde: anular a medio curvar e índice flexionado sigue entrando como pistola', () => {
+    // Al girar la muñeca para apuntar a los lados, el anular se medio curva
+    // (queda tras el pulgar) y el índice se flexiona un poco por el escorzo:
+    // la confianza cae, pero la forma básica debe seguir reconociéndose.
+    const hand = makeHand('valid');
+    hand[7] = { x: 0.465, y: 0.5, z: 0 }; // DIP del índice, flexionado
+    hand[8] = { x: 0.475, y: 0.44, z: 0 }; // yema del índice, caída
+    hand[15] = { x: 0.545, y: 0.52, z: 0 }; // DIP del anular, curvado
+    hand[16] = { x: 0.55, y: 0.47, z: 0 }; // yema del anular, a medio camino
+    const det = detectPistolGesture(hand, null, 1000);
+    assert.ok(det.confidence > 0.62, `confidence=${det.confidence}`);
+    assert.ok(det.fingerExtensions.index >= 0.45, `index=${det.fingerExtensions.index}`);
+    assert.ok(det.fingerExtensions.medio <= 0.65, `medio=${det.fingerExtensions.medio}`);
+    assert.ok(det.fingerExtensions.menique <= 0.65, `menique=${det.fingerExtensions.menique}`);
+  });
+
+  it('mano abierta: aunque la confianza suba, medio/meñique abiertos impiden la entrada', () => {
+    const det = detectPistolGesture(makeHand('open'), null, 1000);
+    const formaEntrada =
+      det.fingerExtensions.index >= 0.45 &&
+      det.fingerExtensions.medio <= 0.65 &&
+      det.fingerExtensions.menique <= 0.65;
+    assert.equal(formaEntrada, false);
+    assert.equal(det.isPistol, false);
+  });
+
   it('mano abierta → isPistol false', () => {
     const det = detectPistolGesture(makeHand('open'), null, 1000);
     assert.equal(det.isPistol, false);
@@ -217,6 +245,10 @@ describe('detectPistolGesture', () => {
   it('thumbToIndexRatio (a segmento): lejos con el pulgar arriba, cerca con el puño', () => {
     const valida = detectPistolGesture(makeHand('valid'), null, 1000);
     assert.ok(valida.thumbToIndexRatio > 0.55, `ratio=${valida.thumbToIndexRatio}`);
+    // El helper reutilizable (ratio crudo para el gatillo) coincide con el del detector.
+    assert.ok(
+      Math.abs(thumbToIndexRatioDe(makeHand('valid')) - valida.thumbToIndexRatio) < 1e-9,
+    );
     const puno = detectPistolGesture(makeHand('fist'), null, 1000);
     assert.ok(puno.thumbToIndexRatio < 0.4, `ratio=${puno.thumbToIndexRatio}`);
   });
@@ -238,14 +270,17 @@ describe('RecoilDetector', () => {
     // La extensión cae en picado, pero el pulgar sigue LEJOS del índice: nada.
     assert.equal(det.push(lejos(32, 0.25)), null);
     assert.equal(det.push(lejos(48, 0.25)), null);
-    // Ahora el pulgar se acerca al índice: dispara al segundo frame junto.
+    // Ahora el pulgar se acerca al índice y se mantiene: dispara al completar
+    // la confirmación (3 frames juntos sostenidos ≥80 ms).
     assert.equal(det.push(cerca(64, 0.25)), null);
-    assert.equal(det.push(cerca(80, 0.25))?.signal, 'gatillo');
-    assert.equal(det.push(cerca(96, 0.25)), null);
-    // Rearme al alejar el pulgar y volver a acercarlo.
-    assert.equal(det.push(lejos(112, 0.9)), null);
-    assert.equal(det.push(cerca(128, 0.25)), null);
+    assert.equal(det.push(cerca(104, 0.25)), null);
     assert.equal(det.push(cerca(144, 0.25))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(160, 0.25)), null);
+    // Rearme al alejar el pulgar y volver a acercarlo.
+    assert.equal(det.push(lejos(176, 0.9)), null);
+    assert.equal(det.push(cerca(192, 0.25)), null);
+    assert.equal(det.push(cerca(232, 0.25)), null);
+    assert.equal(det.push(cerca(272, 0.25))?.signal, 'gatillo');
   });
 
   it('micro-empujón rápido dispara una sola vez por flanco de subida (solo si se activa)', () => {
@@ -302,19 +337,21 @@ describe('RecoilDetector', () => {
     assert.equal(merged.gatillo.windowMs, RECOIL_CONFIG.gatillo.windowMs);
   });
 
-  it('gatillo: bajar el pulgar junto al índice dispara una sola vez (2º frame junto)', () => {
+  it('gatillo: bajar el pulgar junto al índice dispara una sola vez (confirmación 3 frames/80 ms)', () => {
     const det = new RecoilDetector();
     const lejos = (t: number) => ({ ...muestra(t, 0.5, 0.3), thumbToIndexRatio: 0.65 });
     const cerca = (t: number) => ({ ...muestra(t, 0.5, 0.3), thumbToIndexRatio: 0.18 });
     assert.equal(det.push(lejos(0)), null);
     assert.equal(det.push(lejos(16)), null);
     assert.equal(det.push(cerca(32)), null);
-    assert.equal(det.push(cerca(48))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(72)), null); // 2º frame junto pero solo 40 ms: aún no
+    assert.equal(det.push(cerca(112))?.signal, 'gatillo'); // 3º frame y 80 ms sostenido
     // Sigue junto al índice: no repite hasta volver a alejar el pulgar.
-    assert.equal(det.push(cerca(64)), null);
-    assert.equal(det.push(lejos(80)), null);
-    assert.equal(det.push(cerca(96)), null);
-    assert.equal(det.push(cerca(112))?.signal, 'gatillo');
+    assert.equal(det.push(cerca(128)), null);
+    assert.equal(det.push(lejos(144)), null);
+    assert.equal(det.push(cerca(160)), null);
+    assert.equal(det.push(cerca(200)), null);
+    assert.equal(det.push(cerca(240))?.signal, 'gatillo');
   });
 
   it('gatillo: un parpadeo de un frame junto al índice NO dispara (jitter al mover la mano)', () => {
@@ -331,25 +368,40 @@ describe('RecoilDetector', () => {
     assert.equal(det.push(en(80, 0.5)), null);
   });
 
-  it('gatillo: acercar el pulgar despacio no dispara (fuera de ventana)', () => {
+  it('gatillo: acercar el pulgar muy despacio y estancado a medio bajar no dispara (caducada la ventana)', () => {
     const det = new RecoilDetector();
-    const ratios: Array<[number, number]> = [
-      [0, 0.65],
-      [200, 0.6], // sigue >= farMin (0.48): se mantiene armado, pico a t=200
-      [400, 0.45], // ni lejos ni cerca (nearMax 0.4): sin disparo ni refresco
-      [700, 0.18], // 500 ms desde el último «lejos» > ventana 480 ms
-    ];
-    for (const [t, ratio] of ratios) {
-      assert.equal(det.push({ ...muestra(t, 0.5, 0.3), thumbToIndexRatio: ratio }), null);
-    }
+    const en = (t: number, ratio: number) => ({
+      ...muestra(t, 0.5, 0.3),
+      thumbToIndexRatio: ratio,
+    });
+    assert.equal(det.push(en(0, 0.65)), null);
+    assert.equal(det.push(en(200, 0.6)), null); // >= farMin: armado, pico a t=200
+    assert.equal(det.push(en(400, 0.4)), null); // mitad baja del trayecto: no refresca
+    assert.equal(det.push(en(900, 0.18)), null); // 700 ms tras el pico > ventana 650 ms
+    assert.equal(det.push(en(916, 0.18)), null); // desarmado: tampoco dispara
+  });
+
+  it('gatillo: una pulsación lenta pero sostenida sí dispara (la ventana se refresca en la mitad alta)', () => {
+    const det = new RecoilDetector();
+    const en = (t: number, ratio: number) => ({
+      ...muestra(t, 0.5, 0.3),
+      thumbToIndexRatio: ratio,
+    });
+    assert.equal(det.push(en(0, 0.65)), null);
+    assert.equal(det.push(en(500, 0.49)), null); // mitad alta del trayecto: refresca la ventana
+    assert.equal(det.push(en(900, 0.45)), null); // sigue bajando sin estancarse del todo
+    assert.equal(det.push(en(1000, 0.18)), null); // primer frame junto (500 ms desde el refresco)
+    assert.equal(det.push(en(1040, 0.18)), null);
+    assert.equal(det.push(en(1080, 0.18))?.signal, 'gatillo'); // 3º frame y 80 ms sostenido: dispara
   });
 
   it('gatillo: funciona aunque la señal de extensión esté desactivada', () => {
     const det = new RecoilDetector({ signals: { pulgar: false } });
     assert.equal(det.push({ ...muestra(0, 0.5, 0.3), thumbToIndexRatio: 0.65 }), null);
-    assert.equal(det.push({ ...muestra(16, 0.5, 0.3), thumbToIndexRatio: 0.18 }), null);
+    assert.equal(det.push({ ...muestra(40, 0.5, 0.3), thumbToIndexRatio: 0.18 }), null);
+    assert.equal(det.push({ ...muestra(80, 0.5, 0.3), thumbToIndexRatio: 0.18 }), null);
     assert.equal(
-      det.push({ ...muestra(32, 0.5, 0.3), thumbToIndexRatio: 0.18 })?.signal,
+      det.push({ ...muestra(120, 0.5, 0.3), thumbToIndexRatio: 0.18 })?.signal,
       'gatillo',
     );
   });
@@ -362,10 +414,39 @@ describe('RecoilDetector', () => {
     const porGatillo = new RecoilDetector();
     assert.equal(porGatillo.push({ ...muestra(0, 0.5, 0.3), thumbToIndexRatio: 0.6 }), null);
     assert.equal(porGatillo.push({ ...muestra(200, 0.5, 0.3), thumbToIndexRatio: 0.3 }), null);
+    assert.equal(porGatillo.push({ ...muestra(240, 0.5, 0.3), thumbToIndexRatio: 0.3 }), null);
     assert.equal(
-      porGatillo.push({ ...muestra(216, 0.5, 0.3), thumbToIndexRatio: 0.3 })?.signal,
+      porGatillo.push({ ...muestra(280, 0.5, 0.3), thumbToIndexRatio: 0.3 })?.signal,
       'gatillo',
     );
+  });
+
+  it('gatillo: un dip breve del ratio al girar la mano NO dispara (2 frames/40 ms)', () => {
+    const det = new RecoilDetector();
+    const en = (t: number, ratio: number) => ({
+      ...muestra(t, 0.5, 0.3),
+      thumbToIndexRatio: ratio,
+    });
+    assert.equal(det.push(en(0, 0.65)), null);
+    assert.equal(det.push(en(40, 0.2)), null); // la muñeca gira: el ratio se hunde…
+    assert.equal(det.push(en(80, 0.2)), null); // …dos frames, pero sin sostenerse 80 ms
+    assert.equal(det.push(en(120, 0.6)), null); // la mano sigue: el pulgar «vuelve»
+  });
+
+  it('gatillo: barrer rápido para apuntar no dispara aunque el ratio caiga', () => {
+    const det = new RecoilDetector();
+    const en = (t: number, palmX: number, ratio: number) => ({
+      ...muestra(t, palmX, 0.3),
+      thumbToIndexRatio: ratio,
+    });
+    assert.equal(det.push(en(0, 0.5, 0.65)), null);
+    // Barrido de 0,2 u en 40 ms = 5 u/s con el ratio ya «cerca»: no cuenta.
+    assert.equal(det.push(en(40, 0.7, 0.18)), null);
+    assert.equal(det.push(en(80, 0.88, 0.18)), null);
+    // Al parar el barrido, un acercamiento sostenido sí dispara.
+    assert.equal(det.push(en(120, 0.88, 0.18)), null);
+    assert.equal(det.push(en(160, 0.88, 0.18)), null);
+    assert.equal(det.push(en(200, 0.88, 0.18))?.signal, 'gatillo');
   });
 
   it('micro-empujón lateral (apuntar rápido de lado) NO dispara: exige alinearse con el cañón', () => {
@@ -396,5 +477,67 @@ describe('alphaAdaptativo (anti-vibración de la mira)', () => {
     assert.ok(Math.abs(media - 0.4575) < 1e-9);
     assert.ok(Math.abs(alphaAdaptativo(0, 0.5) - 0.11) < 1e-9);
     assert.ok(Math.abs(alphaAdaptativo(5, 0.5) - 0.5) < 1e-9);
+  });
+});
+
+describe('AimSmoother (One-Euro de la mira)', () => {
+  it('el primer objetivo se devuelve tal cual y valor() refleja la salida', () => {
+    const s = new AimSmoother();
+    assert.equal(s.valor(), null);
+    const out = s.update({ x: 0.3, y: 0.7 }, 1000);
+    assert.deepEqual(out, { x: 0.3, y: 0.7 });
+    assert.deepEqual(s.valor(), { x: 0.3, y: 0.7 });
+  });
+
+  it('con la mira quieta el ruido alterno ±0,01 queda muy atenuado', () => {
+    const s = new AimSmoother();
+    let maxDev = 0;
+    for (let i = 0; i < 80; i++) {
+      const off = (i % 2 === 0 ? 1 : -1) * 0.01;
+      const out = s.update({ x: 0.5 + off, y: 0.5 - off }, i * 16);
+      if (i >= 40) {
+        maxDev = Math.max(maxDev, Math.abs(out.x - 0.5), Math.abs(out.y - 0.5));
+      }
+    }
+    assert.ok(maxDev < 0.003, `maxDev=${maxDev}`);
+  });
+
+  it('en rampa constante el retardo se mantiene acotado', () => {
+    const s = new AimSmoother();
+    let out = s.update({ x: 0.1, y: 0.5 }, 0);
+    for (let i = 1; i <= 60; i++) {
+      out = s.update({ x: 0.1 + i * 0.008, y: 0.5 }, i * 16);
+    }
+    const lag = 0.1 + 60 * 0.008 - out.x;
+    assert.ok(lag > 0 && lag < 0.05, `lag=${lag}`);
+  });
+
+  it('un salto del objetivo se reparte en varios frames, sin brincar en uno', () => {
+    const s = new AimSmoother();
+    for (let i = 0; i < 20; i++) s.update({ x: 0.5, y: 0.5 }, i * 16);
+    const primero = s.update({ x: 0.62, y: 0.5 }, 20 * 16);
+    assert.ok(primero.x > 0.5 && primero.x < 0.535, `primero=${primero.x}`);
+    let out = primero;
+    for (let i = 21; i <= 40; i++) {
+      out = s.update({ x: 0.62, y: 0.5 }, i * 16);
+    }
+    assert.ok(Math.abs(out.x - 0.62) < 0.01, `converge=${out.x}`);
+  });
+
+  it('un hueco largo entre frames re-adquiere el objetivo sin arrastrar estado', () => {
+    const s = new AimSmoother();
+    s.update({ x: 0.5, y: 0.5 }, 0);
+    s.update({ x: 0.51, y: 0.5 }, 16);
+    const trasHueco = s.update({ x: 0.2, y: 0.9 }, 16 + 1000);
+    assert.deepEqual(trasHueco, { x: 0.2, y: 0.9 });
+  });
+
+  it('reset() limpia el estado y el siguiente objetivo pasa directo', () => {
+    const s = new AimSmoother();
+    s.update({ x: 0.5, y: 0.5 }, 0);
+    s.update({ x: 0.55, y: 0.5 }, 16);
+    s.reset();
+    assert.equal(s.valor(), null);
+    assert.deepEqual(s.update({ x: 0.1, y: 0.2 }, 32), { x: 0.1, y: 0.2 });
   });
 });

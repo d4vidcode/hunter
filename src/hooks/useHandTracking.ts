@@ -1,5 +1,6 @@
 import type { HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { useEffect, useRef, useState } from 'react';
+import { LandmarkFilter } from '../vision/landmarkFilter';
 
 /**
  * MediaPipe se carga con import dinámico (carga diferida): el chunk de
@@ -25,6 +26,20 @@ export interface UseHandTrackingResult {
   fps: number;
   /** true cuando el modelo está creado y listo para detectar. */
   isLoaded: boolean;
+  /**
+   * true mientras los landmarks sean extrapolados por el puente de dropouts
+   * (sin detección real este frame): sirven para sostener la mira, pero el
+   * gatillo no debe alimentarse con ellos (nada de disparos inventados).
+   */
+  isPredicted: boolean;
+  /**
+   * Última detección REAL sin filtrar (congelada durante el puente predicho):
+   * el gatillo/calibrado usan el ratio pulgar–índice de aquí, sin el sobreimpulso
+   * del filtro (que al girar la mano disparaba en falso).
+   */
+  rawLandmarks: NormalizedLandmark[][] | null;
+  /** Delegate en uso del modelo ('GPU' | 'CPU'), o null si aún no cargó. */
+  delegate: 'GPU' | 'CPU' | null;
   /** Mensaje en español si el modelo no pudo cargarse, o null. */
   error: string | null;
 }
@@ -61,10 +76,11 @@ async function crearHandLandmarker(
     runningMode: 'VIDEO',
     numHands: 1,
     // Umbrales permisivos: con movimientos bruscos (recoil) la presencia cae
-    // unos frames; 0.5 la perdía y la mano «dejaba de reconocerse».
-    minHandDetectionConfidence: 0.4,
-    minHandPresenceConfidence: 0.3,
-    minTrackingConfidence: 0.3,
+    // unos frames; 0.5 la perdía y la mano «dejaba de reconocerse». También
+    // bajan en los bordes del encuadre, donde la mano se escorza al apuntar.
+    minHandDetectionConfidence: 0.35,
+    minHandPresenceConfidence: 0.25,
+    minTrackingConfidence: 0.25,
   });
 }
 
@@ -80,6 +96,9 @@ export function useHandTracking(
 ): UseHandTrackingResult {
   const { enabled = true } = options;
   const [landmarks, setLandmarks] = useState<NormalizedLandmark[][] | null>(null);
+  const [isPredicted, setIsPredicted] = useState(false);
+  const [rawLandmarks, setRawLandmarks] = useState<NormalizedLandmark[][] | null>(null);
+  const [delegate, setDelegate] = useState<'GPU' | 'CPU' | null>(null);
   const [fps, setFps] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +161,7 @@ export function useHandTracking(
         erroresConsecutivos = 0;
         modeloCargado = true;
         setIsLoaded(true);
+        setDelegate('CPU');
         console.log('[HandTracking] Modelo recreado con delegate CPU');
       } catch (err) {
         console.error('[HandTracking] Fallo al recrear el modelo en CPU:', err);
@@ -150,6 +170,28 @@ export function useHandTracking(
         }
       } finally {
         recreando = false;
+      }
+    };
+
+    // Filtro alpha-beta + puente de dropouts (solución 1): suaviza el jitter
+    // de MediaPipe y extrapola la mano hasta 220 ms cuando la detección se
+    // pierde unos frames, en vez de devolver null de golpe.
+    const filtroLandmarks = new LandmarkFilter();
+    const publicarMano = (manoCruda: NormalizedLandmark[] | null, ts: number) => {
+      const filtrada = filtroLandmarks.update(manoCruda, ts);
+      if (filtrada.landmarks) {
+        // `visibility` es obligatorio en el tipo de MediaPipe; el filtrado
+        // trabaja solo con x/y/z y se marca visible (viene de una detección
+        // real reciente o del puente acotado).
+        setLandmarks([filtrada.landmarks.map((p) => ({ ...p, visibility: 1 }))]);
+        setIsPredicted(filtrada.estado === 'predicted');
+        if (manoCruda) {
+          setRawLandmarks([manoCruda]);
+        }
+      } else {
+        setLandmarks((prev) => (prev === null ? prev : null));
+        setRawLandmarks((prev) => (prev === null ? prev : null));
+        setIsPredicted(false);
       }
     };
 
@@ -172,6 +214,14 @@ export function useHandTracking(
       }
       // Solo detectar ante un frame de video nuevo (evita repetir el mismo).
       if (video.currentTime === ultimoVideoTime) {
+        // Sin frame nuevo desde la última detección (inferencia a menos fps
+        // que la cámara): publicar el puente predicho a ritmo RAF para que
+        // la mira avance fluida entre detecciones en vez de saltar de una
+        // en una. Estos frames llegan marcados como predichos: el gatillo
+        // no se alimenta de ellos.
+        const tsPredicho = Math.max(performance.now(), ultimoTimestamp + 1);
+        ultimoTimestamp = tsPredicho;
+        publicarMano(null, tsPredicho);
         return;
       }
       ultimoVideoTime = video.currentTime;
@@ -195,6 +245,9 @@ export function useHandTracking(
         result = landmarker.detectForVideo(canvasInferencia, timestamp);
       } catch (err) {
         console.warn('[HandTracking] Error en detectForVideo:', err);
+        // El puente de dropouts también corre aquí: si el error se repite,
+        // la mano extrapolada expira sola en vez de quedar congelada.
+        publicarMano(null, timestamp);
         erroresConsecutivos += 1;
         if (erroresConsecutivos >= 5 && delegateActual === 'GPU') {
           void recrearConCPU();
@@ -213,9 +266,10 @@ export function useHandTracking(
         ventanaInicio = ahora;
       }
 
-      // Sin mano -> null (la capa de dibujo limpia el overlay sin errores).
+      // Sin mano -> null a través del puente (extrapola hasta 220 ms y luego
+      // expira); con mano -> landmarks filtrados (anti-jitter, sin retardo).
       if (result.landmarks.length === 0) {
-        setLandmarks((prev) => (prev === null ? prev : null));
+        publicarMano(null, timestamp);
       } else {
         if (!primeraDeteccion) {
           primeraDeteccion = true;
@@ -223,7 +277,7 @@ export function useHandTracking(
             `[HandTracking] Primera detección: ${result.landmarks[0].length} landmarks (delegate ${delegateActual})`,
           );
         }
-        setLandmarks(result.landmarks);
+        publicarMano(result.landmarks[0], timestamp);
       }
     };
 
@@ -250,6 +304,7 @@ export function useHandTracking(
         landmarker = creado;
         modeloCargado = true;
         setIsLoaded(true);
+        setDelegate(delegateActual);
         console.log(`[HandTracking] Modelo cargado (delegate ${delegateActual})`);
         rafId = requestAnimationFrame(detectar);
       } catch (err) {
@@ -268,10 +323,13 @@ export function useHandTracking(
       landmarker = null;
       setIsLoaded(false);
       setLandmarks(null);
+      setRawLandmarks(null);
+      setDelegate(null);
+      setIsPredicted(false);
       fpsRef.current = 0;
       setFps(0);
     };
   }, [enabled, videoRef]);
 
-  return { landmarks, fps, isLoaded, error };
+  return { landmarks, fps, isLoaded, isPredicted, rawLandmarks, delegate, error };
 }

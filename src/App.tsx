@@ -161,6 +161,9 @@ export default function App() {
         nearMax: settings.gatilloNear ?? RECOIL_CONFIG.gatillo.nearMax,
         windowMs: RECOIL_CONFIG.gatillo.windowMs,
         minDrop: RECOIL_CONFIG.gatillo.minDrop,
+        minNearFrames: RECOIL_CONFIG.gatillo.minNearFrames,
+        minNearMs: RECOIL_CONFIG.gatillo.minNearMs,
+        maxSpeedPerSec: RECOIL_CONFIG.gatillo.maxSpeedPerSec,
       },
     });
     return effectiveRecoilConfig(settings.recoilSensitivity, settings.thumbReliable, base);
@@ -339,6 +342,8 @@ export default function App() {
       (phase === 'playing' || phase === 'practice') && !isPaused && !showSettings && !isPointerMode,
     recoilConfig,
     mirror: !settings.leftHanded,
+    landmarksPredicted: handTracking.isPredicted,
+    rawLandmarks: handTracking.rawLandmarks,
   });
 
   // Empieza (o reinicia) la partida: limpia pausas/banner y da margen de tracking.
@@ -389,7 +394,9 @@ export default function App() {
   // Calibración (Fase 6C): recoge muestras mientras la pistola está detectada
   // y, al completarla, ajusta la sensibilidad al estilo del usuario.
   useEffect(() => {
-    if (phase !== 'calibration' || !pistol.isPistol) {
+    // Las muestras predichas (puente de dropouts) no calibran: la pose es
+    // extrapolada, no medida.
+    if (phase !== 'calibration' || !pistol.isPistol || pistol.isPredicted) {
       return;
     }
     const muestras = calibrationSamplesRef.current;
@@ -456,7 +463,8 @@ export default function App() {
     return () => window.clearInterval(intervalo);
   }, [phase, gameState.status, isPointerMode]);
 
-  // Calibración (Fase 8): gesto pistola sostenido 2 s -> a jugar.
+  // Calibración (Fase 8): gesto pistola sostenido 3,2 s -> a jugar. El tiempo
+  // extra da para subir/bajar el pulgar 3-4 veces y medir bien su recorrido.
   useEffect(() => {
     if (phase !== 'calibration') {
       calibrationStartRef.current = 0;
@@ -472,7 +480,7 @@ export default function App() {
       calibrationStartRef.current = performance.now();
     }
     const intervalo = window.setInterval(() => {
-      const progreso = Math.min(1, (performance.now() - calibrationStartRef.current) / 2000);
+      const progreso = Math.min(1, (performance.now() - calibrationStartRef.current) / 3200);
       setCalibrationProgress(progreso);
       if (progreso >= 1) {
         window.clearInterval(intervalo);
@@ -1202,6 +1210,7 @@ export default function App() {
           showDebug={showDebug}
           onToggleDebug={() => setShowDebug((v) => !v)}
           detectionFps={handTracking.fps}
+          detectionDelegate={handTracking.delegate}
           isHandModelLoaded={handTracking.isLoaded}
           handTrackingError={handTracking.error}
           pistolAimPoint={pistol.aimPoint}

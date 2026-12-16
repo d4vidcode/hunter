@@ -170,21 +170,25 @@ export function isFingerExtended(landmarks: NormalizedLandmark[], fingerIndex: n
   ];
   const wrist = landmarks[0];
 
-  const scoreAnguloPip = clamp01((anguloEnB(mcp, pip, dip) - 115) / (160 - 115));
-  const scoreAnguloDip = clamp01((anguloEnB(pip, dip, tip) - 110) / (155 - 110));
+  const scoreAnguloPip = clamp01((anguloEnB(mcp, pip, dip) - 105) / (155 - 105));
+  const scoreAnguloDip = clamp01((anguloEnB(pip, dip, tip) - 100) / (150 - 100));
   const scoreAngulos = (scoreAnguloPip + scoreAnguloDip) / 2;
 
   const palmLen = distancia(wrist, landmarks[9]);
   const ratioPalma = palmLen > 0 ? distancia(tip, wrist) / palmLen : 0;
-  const scoreDistancia = clamp01((ratioPalma - 0.95) / (1.65 - 0.95));
+  const scoreDistancia = clamp01((ratioPalma - 0.9) / (1.65 - 0.9));
 
   return clamp01(0.55 * scoreAngulos + 0.45 * scoreDistancia);
 }
 
-/** Umbral de confianza para entrar en estado PISTOL (con histéresis en el hook). */
-export const PISTOL_ENTER_CONFIDENCE = 0.7;
+/** Umbral de confianza para entrar en estado PISTOL (con histéresis en el hook).
+ *  0,62 y no 0,7: al apuntar a los bordes la muñeca gira y la confianza cae a
+ *  esas zonas; con 0,7 la forma «se perdía» en esos puntos aunque la mano
+ *  siguiera en pistola. La guarda de forma del hook (índice fuera, medio y
+ *  meñique cerrados) evita que una mano abierta entre con esta confianza. */
+export const PISTOL_ENTER_CONFIDENCE = 0.62;
 /** Por debajo de esta confianza se sale del estado PISTOL (con histéresis). */
-export const PISTOL_EXIT_CONFIDENCE = 0.3;
+export const PISTOL_EXIT_CONFIDENCE = 0.22;
 
 /**
  * Modelo de pistola («la mano ES la pistola», sustituye a las ganancias
@@ -254,13 +258,114 @@ export function alphaAdaptativo(rapidezPorSegundo: number, alphaMax = 0.75): num
   return alphaMin + (alphaMax - alphaMin) * factor;
 }
 
+export interface AimSmootherConfig {
+  /** Corte mínimo (Hz) con la mira quieta: cuanto menor, más firme (y más retardo al mover muy lento). */
+  minCutoffHz: number;
+  /** Cuánto sube el corte por unidad de velocidad estimada (u/s): al mover rápido, sigue sin retardo. */
+  beta: number;
+  /** Corte (Hz) del suavizado de la velocidad usada para adaptar el corte. */
+  derivativeCutoffHz: number;
+  /** Hueco máximo (ms) entre frames; pasado ese hueco se re-adquiere el objetivo sin arrastrar estado. */
+  maxGapMs: number;
+}
+
+export const AIM_SMOOTHER_CONFIG: AimSmootherConfig = {
+  minCutoffHz: 1.5,
+  beta: 2.0,
+  derivativeCutoffHz: 1.0,
+  maxGapMs: 250,
+};
+
+/**
+ * Suavizado One-Euro 2D de un punto de mira (puro, sin React).
+ *
+ * Sustituye a la EMA adaptativa anterior sobre la mira: aquella aplicaba el
+ * mismo alfa por frame, así que a 60 fps apenas filtraba por segundo (la
+ * mira temblaba) y con zona muerta se quedaba pegada y luego saltaba. El
+ * One-Euro define el corte en Hz (independiente de los fps), sube el corte
+ * con la velocidad estimada de la propia mira (sin retardo al apuntar
+ * rápido) y no necesita zona muerta: quieta filtra fuerte, en movimiento
+ * deja pasar. Un salto brusco del objetivo (p. ej. reaparición tras
+ * dropout) se reparte en varios frames en vez de brincar en uno.
+ */
+export class AimSmoother {
+  private readonly config: AimSmootherConfig;
+  private pos: AimPoint | null = null;
+  private velHat: AimPoint = { x: 0, y: 0 };
+  private tsMs = 0;
+
+  constructor(config: Partial<AimSmootherConfig> = {}) {
+    this.config = { ...AIM_SMOOTHER_CONFIG, ...config };
+  }
+
+  reset(): void {
+    this.pos = null;
+    this.velHat = { x: 0, y: 0 };
+    this.tsMs = 0;
+  }
+
+  /** Última salida (copia), o null si aún no hubo objetivo. */
+  valor(): AimPoint | null {
+    return this.pos ? { ...this.pos } : null;
+  }
+
+  update(objetivo: AimPoint, ahoraMs: number): AimPoint {
+    if (!this.pos) {
+      this.pos = { ...objetivo };
+      this.velHat = { x: 0, y: 0 };
+      this.tsMs = ahoraMs;
+      return { ...this.pos };
+    }
+    const dtMs = ahoraMs - this.tsMs;
+    this.tsMs = ahoraMs;
+    if (dtMs <= 0 || dtMs > this.config.maxGapMs) {
+      this.pos = { ...objetivo };
+      this.velHat = { x: 0, y: 0 };
+      return { ...this.pos };
+    }
+    const dtSec = dtMs / 1000;
+    for (const eje of ['x', 'y'] as const) {
+      const derivada = (objetivo[eje] - this.pos[eje]) / dtSec;
+      const alfaDerivada = this.alfa(this.config.derivativeCutoffHz, dtSec);
+      this.velHat[eje] =
+        alfaDerivada * derivada + (1 - alfaDerivada) * this.velHat[eje];
+      const corte = this.config.minCutoffHz + this.config.beta * Math.abs(this.velHat[eje]);
+      const alfa = this.alfa(corte, dtSec);
+      this.pos[eje] = clamp01(alfa * objetivo[eje] + (1 - alfa) * this.pos[eje]);
+    }
+    return { ...this.pos };
+  }
+
+  private alfa(cutoffHz: number, dtSec: number): number {
+    const tau = 1 / (2 * Math.PI * cutoffHz);
+    return 1 / (1 + tau / dtSec);
+  }
+}
+
+/**
+ * Distancia pulgar→segmento del índice en 3D, normalizada por la palma
+ * (muñeca→lm9): la señal geométrica del gatillo, reutilizable sobre los
+ * landmarks crudos o filtrados según el uso (ver detectPistolGesture).
+ */
+export function thumbToIndexRatioDe(landmarks: NormalizedLandmark[]): number {
+  if (!landmarks || landmarks.length < 21) {
+    return 0;
+  }
+  const palmLen = distancia(landmarks[0], landmarks[9]);
+  return palmLen > 0
+    ? distanciaPuntoSegmento(landmarks[4], landmarks[5], landmarks[8]) / palmLen
+    : 0;
+}
+
 /**
  * Clasifica el gesto pistola de UNA mano (función pura, sin estado).
  * Definición tolerante y de orientación libre:
  * - Índice y anular extendidos; medio y meñique cerrados.
  * - Pulgar opcional: solo aporta un bonus de confianza (x0.05).
- * La confianza combina índice (0.35), anular (0.30), medio cerrado (0.175),
- * meñique cerrado (0.175) reescalado a 0.95 + bonus de pulgar.
+ * La confianza combina índice (0.38), anular (0.22), medio cerrado (0.20),
+ * meñique cerrado (0.20) reescalado a 0.95 + bonus de pulgar. Con guarda
+ * permisiva (índice/anular a medio extender, medio/meñique a medio cerrar)
+ * para que la forma no se pierda al girar la muñeca en los bordes.
  * `prev` (palmCenter/timestamp del frame anterior) permite calcular la
  * velocidad de la palma entre frames.
  * `options.mirror` (true por defecto): espeja el eje X de las coordenadas
@@ -301,19 +406,22 @@ export function detectPistolGesture(
     pulgar: isFingerExtended(landmarks, 1),
   };
 
+  // El anular es el dedo que más se pierde de vista al girar la muñeca en los
+  // bordes (queda tras el pulgar/índice): pesa menos que el índice y que
+  // «medio/meñique cerrados», mucho más estables desde cualquier ángulo.
   const base =
-    fingerExtensions.index * 0.35 +
-    fingerExtensions.anular * 0.3 +
-    (1 - fingerExtensions.medio) * 0.175 +
-    (1 - fingerExtensions.menique) * 0.175;
+    fingerExtensions.index * 0.38 +
+    fingerExtensions.anular * 0.22 +
+    (1 - fingerExtensions.medio) * 0.2 +
+    (1 - fingerExtensions.menique) * 0.2;
   const confidence = clamp01(base * 0.95 + fingerExtensions.pulgar * 0.05);
 
   const isPistol =
     confidence > PISTOL_ENTER_CONFIDENCE &&
-    fingerExtensions.index >= 0.5 &&
-    fingerExtensions.anular >= 0.5 &&
-    fingerExtensions.medio <= 0.5 &&
-    fingerExtensions.menique <= 0.5;
+    fingerExtensions.index >= 0.45 &&
+    fingerExtensions.anular >= 0.35 &&
+    fingerExtensions.medio <= 0.65 &&
+    fingerExtensions.menique <= 0.65;
 
   const espejar = (p: Punto): AimPoint =>
     mirror ? { x: clamp01(1 - p.x), y: clamp01(p.y) } : { x: clamp01(p.x), y: clamp01(p.y) };
@@ -335,9 +443,7 @@ export function detectPistolGesture(
   // Distancia pulgar→segmento del índice EN 3D normalizada por la palma 3D:
   // numerador y denominador en el mismo espacio, para que girar la mano al
   // apuntar (escorzo) no desplome el ratio y dispare sin mover el pulgar.
-  const palmLen = distancia(landmarks[0], landmarks[9]);
-  const thumbToIndexRatio =
-    palmLen > 0 ? distanciaPuntoSegmento(landmarks[4], landmarks[5], landmarks[8]) / palmLen : 0;
+  const thumbToIndexRatio = thumbToIndexRatioDe(landmarks);
 
   let velocity: Velocity = { vx: 0, vy: 0 };
   if (prev) {
@@ -389,7 +495,18 @@ export interface RecoilConfig {
    * windowMs desde el último frame «lejos». Es geométrica, así que funciona
    * aunque la extensión del pulgar se mida mal (fallback de calibración).
    */
-  gatillo: { farMin: number; nearMax: number; windowMs: number; minDrop: number };
+  gatillo: {
+    farMin: number;
+    nearMax: number;
+    windowMs: number;
+    minDrop: number;
+    /** Frames consecutivos «cerca» exigidos para disparar (anti-parpadeo de un frame). */
+    minNearFrames: number;
+    /** Ms mínimos con el pulgar junto al índice antes de disparar (anti-dips al girar la muñeca). */
+    minNearMs: number;
+    /** Velocidad de la palma (u/s) por encima de la cual no se cuenta el acercamiento: barrer para apuntar no dispara. */
+    maxSpeedPerSec: number;
+  };
   /**
    * Señal B (micro-empujón): la velocidad del palmCenter cruza al alza
    * speedUpPerSec (unidades normalizadas/s; 0.3 ≈ 30% de la altura/s).
@@ -411,7 +528,7 @@ export const RECOIL_CONFIG: RecoilConfig = {
   // solo dispara acercar el pulgar al segmento del índice.
   signals: { pulgar: false, gatillo: true, microEmpuje: false, microTiron: false },
   pulgar: { peakMin: 0.55, downMax: 0.45, windowMs: 450, minDrop: 0.2 },
-  gatillo: { farMin: 0.5, nearMax: 0.33, windowMs: 480, minDrop: 0.24 },
+  gatillo: { farMin: 0.5, nearMax: 0.33, windowMs: 650, minDrop: 0.24, minNearFrames: 3, minNearMs: 80, maxSpeedPerSec: 1.5 },
   microEmpuje: { speedUpPerSec: 0.5 },
   microTiron: { windowMs: 250, minDisplacement: 0.02, minSpeedPerSec: 0.2 },
 };
@@ -466,6 +583,8 @@ export class RecoilDetector {
   private gatilloPeakValue = 0;
   /** Frames consecutivos con el pulgar ya junto al índice (confirmación anti-jitter). */
   private gatilloNearStreak = 0;
+  /** Instante del primer frame «cerca» de la racha actual (para exigir permanencia mínima). */
+  private gatilloNearStartAt = 0;
   private history: RecoilSample[] = [];
 
   constructor(config?: Partial<RecoilConfig>) {
@@ -482,6 +601,7 @@ export class RecoilDetector {
     this.gatilloPeakAt = 0;
     this.gatilloPeakValue = 0;
     this.gatilloNearStreak = 0;
+    this.gatilloNearStartAt = 0;
     this.history = [];
   }
 
@@ -526,8 +646,10 @@ export class RecoilDetector {
 
     // Señal A2: gatillo — el pulgar baja junto al índice simulando el martillo
     // (la distancia 3D pulgar↔índice se acorta de golpe desde lejos). Exige
-    // DOS frames consecutivos junto al índice: un parpadeo de un solo frame
-    // al mover/girar la mano (jitter de landmarks) no dispara.
+    // minNearFrames frames consecutivos junto al índice sostenidos al menos
+    // minNearMs, y palma sin barrido rápido: un parpadeo de 1–2 frames al
+    // mover/girar la mano (dips del ratio al rotar la muñeca) NO dispara;
+    // hay que mantener el pulgar abajo como un gatillo de verdad.
     const ratio = sample.thumbToIndexRatio;
     if (ratio !== undefined) {
       if (ratio >= cfg.gatillo.farMin) {
@@ -538,28 +660,51 @@ export class RecoilDetector {
         this.gatilloPeakAt = sample.timestamp;
         this.gatilloPeakValue = Math.max(this.gatilloPeakValue, ratio);
         this.gatilloNearStreak = 0;
+        this.gatilloNearStartAt = 0;
       } else if (cfg.signals.gatillo && this.gatilloArmed) {
         if (sample.timestamp - this.gatilloPeakAt > cfg.gatillo.windowMs) {
           // La bajada llegó demasiado tarde: hay que volver a alejar el pulgar.
           this.gatilloArmed = false;
           this.gatilloNearStreak = 0;
+          this.gatilloNearStartAt = 0;
         } else if (
           ratio <= cfg.gatillo.nearMax &&
           this.gatilloPeakValue - ratio >= cfg.gatillo.minDrop
         ) {
-          this.gatilloNearStreak += 1;
-          if (!event && this.gatilloNearStreak >= 2) {
-            event = {
-              signal: 'gatillo',
-              timestamp: sample.timestamp,
-              velocity,
-              confidence: sample.confidence,
-            };
-            this.gatilloArmed = false;
+          if (speed > cfg.gatillo.maxSpeedPerSec) {
+            // Barriendo para apuntar: el acercamiento no cuenta como gatillo.
             this.gatilloNearStreak = 0;
+            this.gatilloNearStartAt = 0;
+          } else {
+            if (this.gatilloNearStreak === 0) {
+              this.gatilloNearStartAt = sample.timestamp;
+            }
+            this.gatilloNearStreak += 1;
+            if (
+              !event &&
+              this.gatilloNearStreak >= cfg.gatillo.minNearFrames &&
+              sample.timestamp - this.gatilloNearStartAt >= cfg.gatillo.minNearMs
+            ) {
+              event = {
+                signal: 'gatillo',
+                timestamp: sample.timestamp,
+                velocity,
+                confidence: sample.confidence,
+              };
+              this.gatilloArmed = false;
+              this.gatilloNearStreak = 0;
+              this.gatilloNearStartAt = 0;
+            }
           }
         } else if (ratio > cfg.gatillo.nearMax) {
           this.gatilloNearStreak = 0;
+          this.gatilloNearStartAt = 0;
+          // Pulsación lenta a medio recorrido: mientras el pulgar siga en la
+          // mitad ALTA del trayecto (entre el pico y «cerca»), la ventana se
+          // refresca frame a frame; si se estanca en la mitad baja, caduca.
+          if (ratio >= (this.gatilloPeakValue + cfg.gatillo.nearMax) / 2) {
+            this.gatilloPeakAt = sample.timestamp;
+          }
         }
       }
     }

@@ -786,6 +786,7 @@ export function WelcomeScreen({
     const s = String(totalSegundos % 60).padStart(2, '0');
     return `${h}:${m}:${s}`;
   })();
+  
   /** Etiqueta legible de un concepto del ledger de monedas. */
   const etiquetaMovimiento = (concepto: string): string => {
     if (concepto.startsWith('meta:')) return `Meta de ${concepto.slice(5)}`;

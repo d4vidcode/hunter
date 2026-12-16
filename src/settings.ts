@@ -114,8 +114,8 @@ function idSano<T extends string>(valor: unknown, validos: readonly T[], fallbac
 /** Acota un ajuste parcial a los rangos válidos y rellena huecos con los valores por defecto. */
 export function sanitizeSettings(partial: Partial<AppSettings> | null | undefined): AppSettings {
   const p = partial ?? {};
-  const gatilloFar = numeroONull(p.gatilloFar, 0.42, 0.72);
-  const gatilloNearRaw = numeroONull(p.gatilloNear, 0.16, 0.44);
+  const gatilloFar = numeroONull(p.gatilloFar, 0.38, 0.62);
+  const gatilloNearRaw = numeroONull(p.gatilloNear, 0.15, 0.42);
   // «Cerca» siempre al menos 0,12 por debajo de «lejos» (si no, sin gatillo).
   const gatilloNear =
     gatilloFar !== null && gatilloNearRaw !== null && gatilloNearRaw > gatilloFar - 0.12
@@ -307,20 +307,20 @@ export function computeCalibration(samples: CalibrationSample[]): CalibrationRes
     sensibilidad += 0.15;
   }
 
-  // Recorrido personal del gatillo: con el pulgar arriba (p90 del ratio) y
-  // junto al índice (p10) se fijan los dos umbrales de ESTA mano. Solo si el
-  // recorrido observado es claro (spread >= 0,25); si no, valores por defecto.
+  // Recorrido personal del gatillo: con el pulgar arriba (p95 del ratio) y
+  // junto al índice (p5) se fijan los dos umbrales de ESTA mano. Solo si el
+  // recorrido observado es claro (spread >= 0,18); si no, valores por defecto.
   const ratios = samples
     .map((s) => s.thumbToIndexRatio)
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
   let thumbFar: number | null = null;
   let thumbNear: number | null = null;
   if (ratios.length >= 10) {
-    const p10 = percentil(ratios, 0.1);
-    const spread = percentil(ratios, 0.9) - p10;
-    if (spread >= 0.25) {
-      const far = clamp(p10 + spread * 0.62, 0.42, 0.72);
-      const near = clamp(p10 + spread * 0.3, 0.16, 0.44);
+    const p5 = percentil(ratios, 0.05);
+    const spread = percentil(ratios, 0.95) - p5;
+    if (spread >= 0.18) {
+      const far = clamp(p5 + spread * 0.62, 0.38, 0.62);
+      const near = clamp(p5 + spread * 0.3, 0.15, 0.42);
       if (near <= far - 0.15) {
         thumbFar = Math.round(far * 100) / 100;
         thumbNear = Math.round(near * 100) / 100;
@@ -367,19 +367,30 @@ export function effectiveRecoilConfig(
     windowMs: Math.round(cfg.pulgar.windowMs * clamp(s, 0.8, 1.3)),
     minDrop: Math.max(0.08, cfg.pulgar.minDrop / s),
   };
-  const gatilloFarMin = clamp(cfg.gatillo.farMin / Math.sqrt(s), 0.4, 0.6);
+  const gatilloFarMin = clamp(cfg.gatillo.farMin / Math.sqrt(s), 0.38, 0.58);
+  const gatilloNearMax = Math.min(
+    clamp(cfg.gatillo.nearMax + (s - 1) * 0.07, 0.24, 0.42),
+    gatilloFarMin - 0.12,
+  );
+  // La caída exigida nunca puede superar el hueco far↔near: si un pico justo
+  // en farMin necesitara caer más que ese hueco, el disparo sería imposible
+  // («a veces no dispara» con el pulgar no del todo arriba).
+  const minDropGatillo = clamp(
+    Math.min(cfg.gatillo.minDrop / s, (gatilloFarMin - gatilloNearMax) * 0.85),
+    0.07,
+    0.32,
+  );
   cfg.gatillo = {
     // Sensibilidad alta: arma antes (farMin menor) y dispara antes (nearMax
-    // mayor), pero nearMax queda SIEMPRE al menos 0,08 por debajo de farMin
-    // y minDrop nunca baja de 0,18: el ratio debe caer de verdad, así el
-    // jitter al mover la mano no puede disparar solo.
+    // mayor), pero nearMax queda SIEMPRE al menos 0,12 por debajo de farMin
+    // y minDrop cabe dentro de ese hueco: basta una caída real del pulgar.
     farMin: gatilloFarMin,
-    nearMax: Math.min(
-      clamp(cfg.gatillo.nearMax + (s - 1) * 0.07, 0.26, 0.42),
-      gatilloFarMin - 0.08,
-    ),
-    windowMs: Math.round(cfg.gatillo.windowMs * clamp(s, 0.8, 1.3)),
-    minDrop: clamp(cfg.gatillo.minDrop / s, 0.18, 0.32),
+    nearMax: gatilloNearMax,
+    windowMs: Math.round(cfg.gatillo.windowMs * clamp(s, 0.9, 1.25)),
+    minDrop: minDropGatillo,
+    minNearFrames: cfg.gatillo.minNearFrames,
+    minNearMs: cfg.gatillo.minNearMs,
+    maxSpeedPerSec: cfg.gatillo.maxSpeedPerSec,
   };
   cfg.microEmpuje = {
     speedUpPerSec: Math.max(0.08, cfg.microEmpuje.speedUpPerSec / s),
@@ -391,12 +402,19 @@ export function effectiveRecoilConfig(
   };
   if (!thumbReliable) {
     // El pulgar no se detectó bien por extensión: la señal sigue siendo la
-    // proximidad al índice, solo que con un «cerca» más permisivo.
+    // proximidad al índice, solo que con un «cerca» más permisivo (y la
+    // caída mínima reajustada para seguir cabiendo en el hueco far↔near).
+    const nearNuevo = Math.min(
+      clamp(cfg.gatillo.nearMax + 0.04, 0.24, 0.42),
+      cfg.gatillo.farMin - 0.12,
+    );
     cfg.gatillo = {
       ...cfg.gatillo,
-      nearMax: Math.min(
-        clamp(cfg.gatillo.nearMax + 0.04, 0.26, 0.42),
-        cfg.gatillo.farMin - 0.08,
+      nearMax: nearNuevo,
+      minDrop: clamp(
+        Math.min(cfg.gatillo.minDrop, (cfg.gatillo.farMin - nearNuevo) * 0.85),
+        0.07,
+        0.32,
       ),
     };
   }

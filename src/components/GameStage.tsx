@@ -2,7 +2,6 @@ import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HudState, RoundBanner } from '../types';
 import type { VersusRivalHud } from '../game/versus';
-import { GestureDiagram } from './GestureDiagram';
 import { Hud } from './Hud';
 import type { Duck } from '../game/duck';
 import type { Dog } from '../game/dog';
@@ -68,6 +67,8 @@ interface GameStageProps {
   onToggleDebug?: () => void;
   /** FPS de detección para el chip de debug. */
   detectionFps: number;
+  /** Delegate del modelo de manos ('GPU' | 'CPU') para el chip de debug. */
+  detectionDelegate?: 'GPU' | 'CPU' | null;
   /** true cuando el modelo de manos está cargado. */
   isHandModelLoaded: boolean;
   /** Error de carga del modelo de manos, o null. */
@@ -155,6 +156,7 @@ export function GameStage({
   showDebug,
   onToggleDebug,
   detectionFps,
+  detectionDelegate = null,
   isHandModelLoaded,
   handTrackingError,
   pistolAimPoint,
@@ -346,7 +348,7 @@ export function GameStage({
     const aPixeles = (lm: NormalizedLandmark) =>
       video && video.videoWidth > 0
         ? // X invertida: el video se muestra espejado con scaleX(-1).
-          { x: offsetX + (1 - lm.x) * videoW, y: offsetY + lm.y * videoH }
+        { x: offsetX + (1 - lm.x) * videoW, y: offsetY + lm.y * videoH }
         : { x: (1 - lm.x) * canvas.width, y: lm.y * canvas.height };
 
     // Overlay de landmarks solo en debug y a mitad de frames (throttle Fase 8).
@@ -556,13 +558,12 @@ export function GameStage({
           className="round-banner-animation pointer-events-none absolute inset-x-0 top-[28%] z-20 flex justify-center px-6"
         >
           <p
-            className={`rounded-2xl px-4 py-2 text-center text-2xl font-black tracking-wide shadow-2xl sm:rounded-3xl sm:px-10 sm:py-4 sm:text-7xl ${
-              roundBanner.kind === 'perfect'
+            className={`rounded-2xl px-4 py-2 text-center text-2xl font-black tracking-wide shadow-2xl sm:rounded-3xl sm:px-10 sm:py-4 sm:text-7xl ${roundBanner.kind === 'perfect'
                 ? 'bg-emerald-400 text-emerald-950'
                 : roundBanner.kind === 'fail'
                   ? 'bg-red-500 text-white'
                   : 'bg-amber-400 text-amber-950'
-            }`}
+              }`}
           >
             {roundBanner.text}
           </p>
@@ -594,7 +595,11 @@ export function GameStage({
             )}
             {!pointerMode && (
               <div className="mt-4 hidden w-56 shrink-0 sm:block">
-                <GestureDiagram />
+                <img
+                  src="/images/gesture.jpeg"
+                  alt="Gesto de pistola con la mano para apuntar y disparar"
+                  className="mx-auto w-full max-w-xs border-4 border-black"
+                />
               </div>
             )}
             <p className="mt-3 max-w-xs text-sm text-white/80">
@@ -640,7 +645,7 @@ export function GameStage({
                   ? `⚠ ${handTrackingError}`
                   : !isHandModelLoaded
                     ? 'DEBUG · cargando modelo…'
-                    : `DEBUG · ${handLandmarks ? '21 landmarks' : 'sin mano'} · tracking ${detectionFps.toFixed(0)} FPS · render ${renderFps.toFixed(0)} FPS · escala ${Math.round(perfScale * 100)}% · ${isPistolGesture ? (isArmed ? 'PISTOL · LISTO — baja el pulgar junto al índice' : 'PISTOL') : 'NO PISTOL'} · disparos: ${shotCount} · balas: ${ammo === Infinity ? '∞' : ammo}`}
+                    : `DEBUG · ${handLandmarks ? '21 landmarks' : 'sin mano'} · tracking ${detectionFps.toFixed(0)} FPS${detectionDelegate ? ` (${detectionDelegate})` : ''} · render ${renderFps.toFixed(0)} FPS · escala ${Math.round(perfScale * 100)}% · ${isPistolGesture ? (isArmed ? 'PISTOL · LISTO — baja el pulgar junto al índice' : 'PISTOL') : 'NO PISTOL'} · disparos: ${shotCount} · balas: ${ammo === Infinity ? '∞' : ammo}`}
               </p>
               {isHandModelLoaded && !handTrackingError && (
                 <>
@@ -690,11 +695,10 @@ export function GameStage({
               onClick={onToggleDebug}
               aria-pressed={showDebug}
               aria-label={showDebug ? 'Ocultar depuración' : 'Mostrar depuración (tecla D)'}
-              className={`cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-bold shadow-lg backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-3 sm:py-1.5 sm:text-xs ${
-                showDebug
+              className={`cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-bold shadow-lg backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-3 sm:py-1.5 sm:text-xs ${showDebug
                   ? 'bg-amber-400 text-amber-950 hover:bg-amber-300'
                   : 'bg-black/50 text-white hover:bg-black/70'
-              }`}
+                }`}
             >
               🐞<span className="hidden sm:inline"> Debug</span>
             </button>

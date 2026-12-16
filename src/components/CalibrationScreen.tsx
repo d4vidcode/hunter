@@ -7,7 +7,7 @@ interface CalibrationScreenProps {
   trackingError: string | null;
   isPistol: boolean;
   isArmed: boolean;
-  /** Progreso 0..1 del gesto mantenido durante 2 s. */
+  /** Progreso 0..1 del gesto mantenido durante la calibración (~3,2 s). */
   progress: number;
   onSkip: () => void;
   onBack: () => void;
@@ -17,8 +17,9 @@ const FOCO =
   'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200/90 focus-visible:ring-offset-2 focus-visible:ring-offset-black';
 
 /**
- * Pantalla de calibración (Fase 8): pide mantener el gesto pistola durante
- * 2 segundos para validar la detección antes de empezar la partida.
+ * Pantalla de calibración (Fase 8): pide mantener el gesto pistola unos
+ * segundos (subiendo/bajando el pulgar) para validar la detección y medir
+ * el recorrido del gatillo antes de empezar la partida.
  */
 export function CalibrationScreen({
   setVideoRef,
@@ -39,7 +40,7 @@ export function CalibrationScreen({
         ? '¡Gesto detectado! Empezando…'
           : isPistol
             ? isArmed
-              ? '¡Así! Mantén la pistola y sube/baja el pulgar junto al índice un par de veces…'
+              ? '¡Así! Mantén la pistola y sube/baja el pulgar junto al índice 3 o 4 veces…'
               : 'Gesto detectado, mantén la pistola unos instantes…'
           : 'Muestra tu mano con forma de pistola frente a la cámara';
 
@@ -60,10 +61,10 @@ export function CalibrationScreen({
           CALIBRACIÓN
         </h1>
         <p className="mt-2 max-w-md text-white/90 drop-shadow">
-          Haz el gesto pistola durante <strong>2 segundos</strong>: comprobamos que te detecta bien
+          Haz el gesto pistola durante <strong>3 segundos</strong>: comprobamos que te detecta bien
           y medimos la confianza de tu mano, la velocidad natural de tu recoil y el recorrido de
-          tu pulgar (sube y bájalo junto al índice un par de veces) para ajustar la sensibilidad y
-          el gatillo a tu estilo (se guarda para la próxima vez).
+          tu pulgar (sube y bájalo junto al índice 3 o 4 veces, sin prisa) para ajustar la
+          sensibilidad y el gatillo a tu estilo (se guarda para la próxima vez).
         </p>
       </div>
 

@@ -1,12 +1,13 @@
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
-  alphaAdaptativo,
+  AimSmoother,
   detectPistolGesture,
   PISTOL_ENTER_CONFIDENCE,
   PISTOL_EXIT_CONFIDENCE,
   RECOIL_CONFIG,
   RecoilDetector,
+  thumbToIndexRatioDe,
   type AimPoint,
   type FingerExtensions,
   type RecoilConfig,
@@ -38,11 +39,9 @@ export interface UsePistolTriggerOptions {
    * (p. ej. fuera de la fase 'playing' o en pausa).
    */
   enabled?: boolean;
-  /** Alfa máximo del suavizado adaptativo de la mira [0,1]: con la mano quieta baja solo; rápido al mover. */
-  smoothingAlpha?: number;
-  /** Frames con confianza > 0.7 para entrar en PISTOL. Por defecto 2. */
+  /** Frames con confianza > PISTOL_ENTER_CONFIDENCE y forma básica (índice fuera, medio/meñique cerrados) para entrar en PISTOL. Por defecto 2. */
   enterFrames?: number;
-  /** Frames con confianza < 0.3 para salir de PISTOL. Por defecto 10 (tolera pérdidas breves). */
+  /** Frames con confianza < PISTOL_EXIT_CONFIDENCE para salir de PISTOL. Por defecto 14 (tolera pérdidas breves). */
   exitFrames?: number;
   /** Ajuste fino de umbrales de recoil sobre RECOIL_CONFIG. */
   recoilConfig?: Partial<RecoilConfig>;
@@ -51,6 +50,19 @@ export interface UsePistolTriggerOptions {
    * (Fase 6C) lo pone a false para invertir el apuntado.
    */
   mirror?: boolean;
+  /**
+   * true si los landmarks actuales son extrapolados (puente de dropouts de
+   * useHandTracking, sin detección real): se usan para sostener la mira pero
+   * NO alimentan el recoil, así un dropout nunca fabrica un disparo.
+   */
+  landmarksPredicted?: boolean;
+  /**
+   * Landmarks REALES sin filtrar (useHandTracking.rawLandmarks): de aquí sale
+   * el ratio pulgar–índice que alimenta el gatillo y la calibración. El filtro
+   * predictivo sobreimpulsa el pulgar al girar la mano y disparaba en falso;
+   * la mira y la forma siguen usando los landmarks filtrados.
+   */
+  rawLandmarks?: NormalizedLandmark[][] | null;
 }
 
 export interface UsePistolTriggerResult {
@@ -72,6 +84,8 @@ export interface UsePistolTriggerResult {
   thumbToIndexRatio: number;
   /** Último disparo emitido, o null si aún no hubo ninguno. */
   onShoot: ShotEvent | null;
+  /** true si el frame actual viene extrapolado por el puente de dropouts. */
+  isPredicted: boolean;
 }
 
 /** Estabilidad mínima del gesto antes de habilitar el disparo. */
@@ -79,8 +93,9 @@ const STABLE_MS = 120;
 
 /**
  * Detecta el gesto pistola (índice+anular) y el recoil como disparo.
- * - Histéresis: entra en PISTOL tras 2 frames con confianza > 0.7 y sale tras
- *   10 frames con confianza < 0.3 (tolera pérdidas breves de tracking y el
+ * - Histéresis: entra en PISTOL tras 2 frames con confianza > 0,62 y la forma
+ *   básica (índice extendido, medio/meñique cerrados) y sale tras 14 frames
+ *   con confianza < 0,22 sostenida (tolera pérdidas breves de tracking y el
  *   recoil; antes salía al instante y la mano «dejaba de reconocerse»).
  * - Disparo: SOLO el gatillo por proximidad (el pulgar se acerca al índice)
  *   del RecoilDetector; mover o retroceder la mano nunca dispara.
@@ -98,11 +113,12 @@ export function usePistolTrigger(
     onShoot,
     cooldownMs = RECOIL_CONFIG.cooldownMs,
     enabled = true,
-    smoothingAlpha = 0.75,
     enterFrames = 2,
-    exitFrames = 10,
+    exitFrames = 14,
     recoilConfig,
     mirror = true,
+    landmarksPredicted = false,
+    rawLandmarks = null,
   } = options;
 
   const [isPistol, setIsPistol] = useState(false);
@@ -133,9 +149,14 @@ export function usePistolTrigger(
   const stableAtRef = useRef(0);
   const enterCountRef = useRef(0);
   const exitCountRef = useRef(0);
-  const aimSuaveRef = useRef<AimPoint | null>(null);
-  const aimTsRef = useRef(0);
-  const muzzleSuaveRef = useRef<AimPoint | null>(null);
+  const aimSmootherRef = useRef<AimSmoother | null>(null);
+  if (!aimSmootherRef.current) {
+    aimSmootherRef.current = new AimSmoother();
+  }
+  const muzzleSmootherRef = useRef<AimSmoother | null>(null);
+  if (!muzzleSmootherRef.current) {
+    muzzleSmootherRef.current = new AimSmoother();
+  }
   const ultimoDisparoRef = useRef(0);
   // Anclaje (usabilidad en ángulos): último frame que sostenía la forma
   // (confianza ≥ salida o índice extendido) y última salida de PISTOL.
@@ -158,8 +179,8 @@ export function usePistolTrigger(
       mirrorRef.current = mirror;
       prevDetectionRef.current = null;
       detectorRef.current?.reset();
-      aimSuaveRef.current = null;
-      muzzleSuaveRef.current = null;
+      aimSmootherRef.current?.reset();
+      muzzleSmootherRef.current?.reset();
     }
   }, [recoilConfig, mirror]);
 
@@ -170,32 +191,46 @@ export function usePistolTrigger(
       ? detectPistolGesture(mano, prevDetectionRef.current, ahora, { mirror })
       : null;
     prevDetectionRef.current = det ? { palmCenter: det.palmCenter, timestamp: ahora } : null;
+    // Señal del gatillo: ratio sobre landmarks reales sin filtrar (sin el
+    // sobreimpulso del filtro al girar la mano, que disparaba en falso).
+    const manoRaw = rawLandmarks && rawLandmarks.length > 0 ? rawLandmarks[0] : null;
+    const ratioSenal = manoRaw ? thumbToIndexRatioDe(manoRaw) : (det?.thumbToIndexRatio ?? 0);
 
     const conf = det?.confidence ?? 0;
     setConfidence(conf);
     if (det) {
       setFingerExtensions(det.fingerExtensions);
       setVelocity(det.velocity);
-      setThumbToIndexRatio(det.thumbToIndexRatio);
+      setThumbToIndexRatio(ratioSenal);
     }
 
     // Histéresis temporal sobre la confianza cruda, con ANCLAJE de sostén:
     // al girar la muñeca para apuntar a los bordes, la confianza cae y el
-    // tracking puede perderse unos frames, pero mientras el ÍNDICE siga
-    // extendido la forma se sostiene (no se sale de PISTOL). La salida exige
-    // además 450 ms sin sostén y la gracia de 800 ms tras disparar.
+    // tracking puede perderse unos frames, pero mientras el ÍNDICE (o el
+    // anular) siga a medio extender la forma se sostiene (no se sale de
+    // PISTOL). La salida exige además 700 ms sin sostén y la gracia de
+    // 800 ms tras disparar. La ENTRADA exige confianza + forma básica
+    // (índice fuera y medio/meñique cerrados): con el umbral de confianza
+    // más bajo, una mano abierta no debe colarse como pistola.
     const sostiene = det
-      ? conf >= PISTOL_EXIT_CONFIDENCE || det.fingerExtensions.index >= 0.55
+      ? conf >= PISTOL_EXIT_CONFIDENCE ||
+        det.fingerExtensions.index >= 0.45 ||
+        det.fingerExtensions.anular >= 0.4
+      : false;
+    const formaEntrada = det
+      ? det.fingerExtensions.index >= 0.45 &&
+        det.fingerExtensions.medio <= 0.65 &&
+        det.fingerExtensions.menique <= 0.65
       : false;
     if (sostiene) {
       ultimoSostenRef.current = ahora;
     }
-    if (conf > PISTOL_ENTER_CONFIDENCE) {
+    if (conf > PISTOL_ENTER_CONFIDENCE && formaEntrada) {
       enterCountRef.current += 1;
       exitCountRef.current = 0;
     } else if (!sostiene) {
       enterCountRef.current = 0;
-      if (ahora - ultimoDisparoRef.current >= 800 && ahora - ultimoSostenRef.current >= 450) {
+      if (ahora - ultimoDisparoRef.current >= 800 && ahora - ultimoSostenRef.current >= 700) {
         exitCountRef.current += 1;
       }
     } else {
@@ -206,7 +241,7 @@ export function usePistolTrigger(
     if (!estadoRef.current && enterCountRef.current >= enterFrames) {
       estadoRef.current = true;
       // Reentrada rápida tras una pérdida breve en ángulo: ya estaba estable.
-      stableAtRef.current = ahora - ultimaSalidaRef.current <= 1500 ? ahora - STABLE_MS : ahora;
+      stableAtRef.current = ahora - ultimaSalidaRef.current <= 2500 ? ahora - STABLE_MS : ahora;
       setIsPistol(true);
     } else if (estadoRef.current && exitCountRef.current >= exitFrames) {
       estadoRef.current = false;
@@ -215,8 +250,8 @@ export function usePistolTrigger(
       setIsPistol(false);
       setIsArmed(false);
       setAimPoint(null);
-      aimSuaveRef.current = null;
-      muzzleSuaveRef.current = null;
+      aimSmootherRef.current?.reset();
+      muzzleSmootherRef.current?.reset();
     }
 
     if (!estadoRef.current) {
@@ -225,42 +260,27 @@ export function usePistolTrigger(
 
     // La mano ES la pistola: la mira es el rayo del índice (gunAimPoint del
     // detector, nudillo→yema en 3D prolongado), sin ganancias artificiales.
-    // Suavizado ADAPTATIVO (anti-vibración): el alfa EMA depende de la
-    // velocidad del objetivo —firme con la mano quieta (el jitter de los
-    // landmarks dejaba temblando la mira), rápido al mover rápido— más una
-    // zona muerta de 0,002 u. La boca se suaviza igual.
+    // Suavizado One-Euro sobre mira y boca (AimSmoother): corte en Hz
+    // independiente de los fps —la EMA por frame temblaba a 60 fps y con
+    // zona muerta saltaba al acumular distancia—. En dropout predicho el
+    // objetivo extrapolado también pasa por aquí (sostiene la mira), pero
+    // el recoil sigue inhibido más abajo.
+    let aimActual = aimSmootherRef.current?.valor() ?? null;
+    let muzzleActual = muzzleSmootherRef.current?.valor() ?? null;
     if (det) {
-      const dtSec = aimTsRef.current
-        ? Math.min(0.1, Math.max(0.008, (ahora - aimTsRef.current) / 1000))
-        : 0;
-      aimTsRef.current = ahora;
-      const suavizar = (previa: AimPoint | null, objetivo: AimPoint): AimPoint => {
-        if (!previa) {
-          return { ...objetivo };
-        }
-        const dist = Math.hypot(objetivo.x - previa.x, objetivo.y - previa.y);
-        if (dist < 0.002) {
-          return previa;
-        }
-        const rapidez = dtSec > 0 ? dist / dtSec : 0;
-        const alfa = alphaAdaptativo(rapidez, smoothingAlpha);
-        return {
-          x: previa.x + (objetivo.x - previa.x) * alfa,
-          y: previa.y + (objetivo.y - previa.y) * alfa,
-        };
-      };
-      aimSuaveRef.current = suavizar(aimSuaveRef.current, det.gunAimPoint);
-      muzzleSuaveRef.current = suavizar(muzzleSuaveRef.current, det.muzzlePoint);
+      aimActual = aimSmootherRef.current?.update(det.gunAimPoint, ahora) ?? null;
+      muzzleActual = muzzleSmootherRef.current?.update(det.muzzlePoint, ahora) ?? null;
     }
-    const aimActual = aimSuaveRef.current;
     setAimPoint(aimActual ? { ...aimActual } : null);
 
     const estable = ahora - stableAtRef.current >= STABLE_MS;
     const fueraDeCooldown = ahora - ultimoDisparoRef.current >= cooldownMs;
     setIsArmed(estable && fueraDeCooldown);
 
-    // Recoil: solo en estado PISTOL estable y con el disparo habilitado.
-    if (enabled && estable && det && aimActual) {
+    // Recoil: solo en estado PISTOL estable, con el disparo habilitado y con
+    // detección real (los frames predichos del puente NO alimentan el recoil:
+    // un dropout jamás debe terminar en disparo).
+    if (enabled && estable && det && aimActual && !landmarksPredicted) {
       // Dirección del cañón (índice en 3D) para el tirón; si el dedo apunta
       // a la cámara su proyección XY es ~0 y se usa el fallback de siempre.
       let dirX = det.gunDirection.x;
@@ -278,7 +298,7 @@ export function usePistolTrigger(
           timestamp: ahora,
           palmCenter: det.palmCenter,
           thumbExtension: det.fingerExtensions.pulgar,
-          thumbToIndexRatio: det.thumbToIndexRatio,
+          thumbToIndexRatio: ratioSenal,
           aimDirection: { x: dirX, y: dirY },
           confidence: det.confidence,
         }) ?? null;
@@ -294,9 +314,7 @@ export function usePistolTrigger(
               : { x: dirX, y: dirY };
           const disparo: ShotEvent = {
             aimPoint: { ...aimActual },
-            muzzlePoint: muzzleSuaveRef.current
-              ? { ...muzzleSuaveRef.current }
-              : { ...det.muzzlePoint },
+            muzzlePoint: muzzleActual ? { ...muzzleActual } : { ...det.muzzlePoint },
             direction,
             timestamp: ahora,
             confidence: det.confidence,
@@ -308,7 +326,7 @@ export function usePistolTrigger(
         }
       }
     }
-  }, [landmarks, cooldownMs, enabled, smoothingAlpha, enterFrames, exitFrames, mirror]);
+  }, [landmarks, rawLandmarks, cooldownMs, enabled, enterFrames, exitFrames, mirror, landmarksPredicted]);
 
   return {
     isPistol,
@@ -320,5 +338,6 @@ export function usePistolTrigger(
     lastRecoilSignal,
     thumbToIndexRatio,
     onShoot: lastShot,
+    isPredicted: landmarksPredicted,
   };
 }

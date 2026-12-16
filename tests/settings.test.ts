@@ -9,7 +9,7 @@ import {
   SETTINGS_STORAGE_KEY,
   type CalibrationSample,
 } from '../src/settings.ts';
-import { RECOIL_CONFIG } from '../src/vision/pistolDetector.ts';
+import { RECOIL_CONFIG, RecoilDetector } from '../src/vision/pistolDetector.ts';
 
 function muestras(
   palmSpeed: number,
@@ -63,8 +63,8 @@ describe('calibración Fase 6C: de las muestras a la sensibilidad', () => {
     const r = computeCalibration(recorridas);
     assert.ok(r.thumbFar !== null && r.thumbNear !== null);
     assert.ok(r.thumbFar > r.thumbNear + 0.15, `far=${r.thumbFar} near=${r.thumbNear}`);
-    assert.ok(r.thumbFar >= 0.42 && r.thumbFar <= 0.72);
-    assert.ok(r.thumbNear >= 0.16 && r.thumbNear <= 0.44);
+    assert.ok(r.thumbFar >= 0.38 && r.thumbFar <= 0.62);
+    assert.ok(r.thumbNear >= 0.15 && r.thumbNear <= 0.42);
   });
 
   it('sin recorrido del pulgar no hay umbrales personales del gatillo', () => {
@@ -93,13 +93,32 @@ describe('effectiveRecoilConfig: la sensibilidad afecta claramente al disparo', 
     assert.equal(baja.signals.gatillo, true);
     assert.equal(baja.signals.microEmpuje, false);
     // Gatillo: con sensibilidad alta arma antes y exige menos caída, pero
-    // far/near NUNCA se solapan (hueco >= 0,08) ni minDrop baja de 0,18.
+    // far/near NUNCA se solapan (hueco >= 0,12) y la caída mínima siempre cabe
+    // en ese hueco: un pico justo en farMin puede disparar.
     assert.ok(alta.gatillo.farMin < RECOIL_CONFIG.gatillo.farMin);
     assert.ok(alta.gatillo.minDrop < RECOIL_CONFIG.gatillo.minDrop);
-    assert.ok(alta.gatillo.farMin - alta.gatillo.nearMax >= 0.08);
-    assert.ok(alta.gatillo.minDrop >= 0.18);
+    assert.ok(alta.gatillo.farMin - alta.gatillo.nearMax >= 0.12);
+    assert.ok(alta.gatillo.minDrop <= (alta.gatillo.farMin - alta.gatillo.nearMax) * 0.86);
     assert.ok(baja.gatillo.farMin > RECOIL_CONFIG.gatillo.farMin);
-    assert.ok(baja.gatillo.farMin - baja.gatillo.nearMax >= 0.08);
+    assert.ok(baja.gatillo.farMin - baja.gatillo.nearMax >= 0.12);
+    assert.ok(baja.gatillo.minDrop <= (baja.gatillo.farMin - baja.gatillo.nearMax) * 0.86);
+  });
+
+  it('con sensibilidad alta, un pico justo en farMin sí puede disparar (caída viable)', () => {
+    const cfg = effectiveRecoilConfig(2, true);
+    const det = new RecoilDetector(cfg);
+    const en = (t: number, ratio: number) => ({
+      timestamp: t,
+      palmCenter: { x: 0.5, y: 0.5 },
+      thumbExtension: 0.3,
+      thumbToIndexRatio: ratio,
+      aimDirection: { x: 1, y: 0 },
+      confidence: 0.9,
+    });
+    assert.equal(det.push(en(0, cfg.gatillo.farMin)), null);
+    assert.equal(det.push(en(16, cfg.gatillo.nearMax)), null);
+    assert.equal(det.push(en(56, cfg.gatillo.nearMax)), null);
+    assert.equal(det.push(en(96, cfg.gatillo.nearMax))?.signal, 'gatillo');
   });
 
   it('sin pulgar fiable: solo gatillo reforzado; el movimiento nunca dispara', () => {
@@ -122,7 +141,7 @@ describe('effectiveRecoilConfig: la sensibilidad afecta claramente al disparo', 
     const s = sanitizeSettings({ gatilloFar: 0.5, gatilloNear: 0.48 });
     assert.equal(s.gatilloFar, 0.5);
     assert.equal(s.gatilloNear, 0.38);
-    assert.equal(sanitizeSettings({ gatilloFar: 5 }).gatilloFar, 0.72);
+    assert.equal(sanitizeSettings({ gatilloFar: 5 }).gatilloFar, 0.62);
     assert.equal(sanitizeSettings({}).gatilloFar, null);
     assert.equal(sanitizeSettings({}).gatilloNear, null);
     assert.equal(sanitizeSettings({ gatilloFar: 'x' as never }).gatilloFar, null);
