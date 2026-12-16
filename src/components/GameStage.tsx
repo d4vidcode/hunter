@@ -13,8 +13,10 @@ import {
   drawBullets,
   drawDog,
   drawDucks,
+  drawEfectoDisparo,
   drawForegroundGrass,
   drawHitEffects,
+  drawMascota,
   drawScene3D,
   drawWind,
   drawWorldDebug,
@@ -118,6 +120,12 @@ interface GameStageProps {
   reticleSkin?: ReticleSkinId;
   /** Skin cosmética del perro ya desbloqueada y efectiva (por defecto, cobrizo). */
   dogSkin?: DogSkinId;
+  /** Ropa equipada del perro (Tienda, Fase 4) o null. */
+  ropaPerro?: string | null;
+  /** Mascota compañera equipada (Tienda, Fase 4) o null. */
+  mascota?: string | null;
+  /** Efecto de destello al disparar equipado (Tienda, Fase 4). */
+  efectoDisparo?: string;
   /** Modo puntero sin cámara: mira y disparo con ratón/táctil sobre el canvas. */
   pointerMode?: boolean;
   /** Disparo con puntero en coordenadas normalizadas de pantalla [0,1]. */
@@ -173,6 +181,9 @@ export function GameStage({
   practice,
   reticleSkin = 'clasica',
   dogSkin = 'cobrizo',
+  ropaPerro = null,
+  mascota = null,
+  efectoDisparo = 'clasico',
   pointerMode = false,
   onPointerShoot,
   settingsOpen = false,
@@ -312,7 +323,8 @@ export function GameStage({
     drawDucks(ctx, ducks, ahora);
     // La hierba de primer plano va DEBAJO del perro: no debe taparlo.
     drawForegroundGrass(ctx);
-    drawDog(ctx, dog, ahora, dogSkin);
+    drawDog(ctx, dog, ahora, dogSkin, ropaPerro);
+    drawMascota(ctx, mascota, dog, ahora);
     drawBullets(ctx, bullets);
     drawHitEffects(ctx, effects, ahora);
     if (showWorldDebug) {
@@ -439,12 +451,7 @@ export function GameStage({
       dibujarCruz(color, 0);
 
       if (flashP < 1) {
-        ctx.globalAlpha = 1 - flashP;
-        ctx.strokeStyle = skinMira.flash;
-        ctx.lineWidth = Math.max(2, unidad);
-        const lado = Math.round((radio * (1 + flashP * 1.8)) / unidad) * unidad * 2;
-        ctx.strokeRect(cx - lado / 2, cy - lado / 2, lado, lado);
-        ctx.globalAlpha = 1;
+        drawEfectoDisparo(ctx, efectoDisparo, cx, cy, radio, flashP, skinMira.flash);
       }
     }
   }, [
@@ -463,6 +470,9 @@ export function GameStage({
     shotFlashAt,
     reticleSkin,
     dogSkin,
+    ropaPerro,
+    mascota,
+    efectoDisparo,
     pointerMode,
     pointerPos,
     lastPointerShotAt,

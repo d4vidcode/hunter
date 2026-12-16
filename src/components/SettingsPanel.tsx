@@ -11,6 +11,8 @@ import {
 } from '../game/skins';
 import type { AppSettings } from '../settings';
 import { PRECIO_MIRAS } from '../game/achievements';
+import { itemsPorTipo, obtenerItemTienda } from '../game/catalogo';
+import type { TipoEquipable } from '../game/achievements';
 
 interface SettingsPanelProps {
   settings: AppSettings;
@@ -25,6 +27,15 @@ interface SettingsPanelProps {
   /** Miras ya compradas con monedas (la clásica va incluida). */
   mirasCompradas?: readonly ReticleSkinId[];
   onBuyReticleSkin?: (id: ReticleSkinId) => void;
+  /** Ítems de la tienda ya comprados (Fase 4). */
+  tiendaCompradas?: readonly string[];
+  /** Ropa equipada del perro (Fase 4) o null. */
+  ropaPerro?: string | null;
+  /** Efecto de disparo equipado (Fase 4). */
+  efectoDisparo?: string;
+  /** Mascota equipada (Fase 4) o null. */
+  mascota?: string | null;
+  onEquiparItem?: (tipo: TipoEquipable, id: string | null) => void;
 }
 
 const FOCO =
@@ -46,9 +57,16 @@ export function SettingsPanel({
   monedas = 0,
   mirasCompradas = [],
   onBuyReticleSkin,
+  tiendaCompradas = [],
+  ropaPerro = null,
+  efectoDisparo = 'clasico',
+  mascota = null,
+  onEquiparItem,
 }: SettingsPanelProps) {
   const desbloqueados = new Set(unlockedAchievements);
   const esMiraPropiaLocal = (id: ReticleSkinId) => id === 'clasica' || mirasCompradas.includes(id);
+  const esItemPropioLocal = (id: string) =>
+    (obtenerItemTienda(id)?.precio ?? 0) === 0 || tiendaCompradas.includes(id);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -223,6 +241,84 @@ export function SettingsPanel({
                 </select>
               </div>
             </div>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="ajuste-ropa" className="font-bold">
+                  Ropa del perro
+                </label>
+                <select
+                  id="ajuste-ropa"
+                  value={ropaPerro ?? 'ninguna'}
+                  onChange={(e) =>
+                    onEquiparItem?.('ropa', e.target.value === 'ninguna' ? null : e.target.value)
+                  }
+                  className="mt-1 w-full cursor-pointer rounded-lg bg-black/50 px-3 py-2 text-white ring-1 ring-white/30"
+                >
+                  <option value="ninguna">Ninguna</option>
+                  {itemsPorTipo('ropa').map((item) => {
+                    const propia = esItemPropioLocal(item.id);
+                    return (
+                      <option key={item.id} value={item.id} disabled={!propia}>
+                        {item.emoji} {item.nombre}
+                        {propia ? '' : ` 🔒 🪙${item.precio}`}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ajuste-efecto" className="font-bold">
+                  Efecto de disparo
+                </label>
+                <select
+                  id="ajuste-efecto"
+                  value={efectoDisparo}
+                  onChange={(e) => onEquiparItem?.('efecto', e.target.value)}
+                  className="mt-1 w-full cursor-pointer rounded-lg bg-black/50 px-3 py-2 text-white ring-1 ring-white/30"
+                >
+                  {itemsPorTipo('efecto').map((item) => {
+                    const propia = esItemPropioLocal(item.id);
+                    return (
+                      <option key={item.id} value={item.id} disabled={!propia}>
+                        {item.emoji} {item.nombre}
+                        {propia ? '' : ` 🔒 🪙${item.precio}`}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ajuste-mascota" className="font-bold">
+                  Mascota
+                </label>
+                <select
+                  id="ajuste-mascota"
+                  value={mascota ?? 'ninguna'}
+                  onChange={(e) =>
+                    onEquiparItem?.(
+                      'mascota',
+                      e.target.value === 'ninguna' ? null : e.target.value,
+                    )
+                  }
+                  className="mt-1 w-full cursor-pointer rounded-lg bg-black/50 px-3 py-2 text-white ring-1 ring-white/30"
+                >
+                  <option value="ninguna">Ninguna</option>
+                  {itemsPorTipo('mascota').map((item) => {
+                    const propia = esItemPropioLocal(item.id);
+                    return (
+                      <option key={item.id} value={item.id} disabled={!propia}>
+                        {item.emoji} {item.nombre}
+                        {propia ? '' : ` 🔒 🪙${item.precio}`}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-white/60">
+              Compra ropa, efectos y mascotas en la 🛒 Tienda de la pantalla de inicio: son
+              cosméticos, sin ventajas en el juego.
+            </p>
             <p className="mt-1 text-xs text-white/60">
               Las skins del perro se desbloquean consiguiendo logros (cazar 10 aves, una ronda
               perfecta, un ave dorada…).
@@ -230,7 +326,8 @@ export function SettingsPanel({
             <div className="mt-3 rounded-xl bg-black/40 px-3 py-2.5">
               <p className="text-sm text-white/85">
                 🪙 Saldo: <strong className="text-amber-300">{monedas} monedas</strong> · se ganan
-                +10 por cada meta del reto de hoy y +20 extra por completar las 3 (máx. 50/día).
+                +10 por cada meta del reto de hoy y +20 extra por completar las 3; +150 por racha
+                de 7 días y +30 por top 10.
               </p>
               {RETICLE_SKIN_IDS.filter((id) => !esMiraPropiaLocal(id)).map((id) => {
                 const precio = PRECIO_MIRAS[id];

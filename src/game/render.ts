@@ -844,6 +844,7 @@ export function drawDog(
   dog: Dog | null,
   now: number,
   dogSkin: DogSkinId = 'cobrizo',
+  ropaPerro: string | null = null,
 ): void {
   if (!dog) {
     return;
@@ -889,7 +890,7 @@ export function drawDog(
             ? `carry-m:${Math.floor(now / 115) % 4}`
             : `carry-s:${Math.floor(now / 240) % 2}`
           : `walk:${Math.floor(now / 130) % 4}`;
-  const clavePerro = `${dogSkin}|${claveBase}`;
+  const clavePerro = `${dogSkin}|${ropaPerro ?? '-'}|${claveBase}`;
   let buf = PERRO_CACHE.get(clavePerro) ?? null;
   const bufCacheado = buf !== null;
   if (!buf) {
@@ -1284,6 +1285,90 @@ export function drawDog(
     pRect(34, 20 + headBob, 1, 7, C.earHighlight);
   }
 
+  // Ropa cosmética equipada (Fase 4): se pinta sobre la pose ya dibujada y
+  // antes del pase de contorno, con el ancla de cabeza/cuello/torso de cada
+  // pose (los desplazos replican los de las ramas anteriores).
+  if (ropaPerro) {
+    let cabeza = { x: 39, y: 23 };
+    let cuello = { x1: 30, x2: 34, y1: 20, y2: 28 };
+    let torso = { x: 22, y: 23 };
+    if (dog.state === 'yelping') {
+      const salto = Math.floor(now / 110) % 2 === 0 ? 0 : -2;
+      cabeza = { x: 36, y: 12 + salto };
+      cuello = { x1: 29, x2: 35, y1: 15 + salto, y2: 22 + salto };
+      torso = { x: 23, y: 22 + salto };
+    } else if (dog.state === 'retrieving' && dog.hasCaught) {
+      const fr = isMoving ? Math.floor(now / 115) % 4 : Math.floor(now / 240) % 2;
+      const b = fr % 2 === 0 ? 0 : -1;
+      cabeza = { x: 37, y: 13 + b };
+      cuello = { x1: 29, x2: 35, y1: 14 + b, y2: 21 + b };
+      torso = { x: 22, y: 22 + b };
+    } else if (dog.state === 'fleeing') {
+      const salto = Math.floor(now / 75) % 2 === 0 ? 0 : -2;
+      cabeza = { x: 38, y: 15 + salto };
+      cuello = { x1: 30, x2: 35, y1: 16 + salto, y2: 23 + salto };
+      torso = { x: 22, y: 23 + salto };
+    } else {
+      const hb = Math.floor(now / 130) % 4;
+      const bob = hb === 1 || hb === 3 ? 1 : 0;
+      cabeza = { x: 39, y: 23 + bob };
+      cuello = { x1: 30, x2: 34, y1: 20 + bob, y2: 28 + bob };
+      torso = { x: 22, y: 23 };
+    }
+    if (ropaPerro === 'gorro') {
+      pEllipse(cabeza.x - 1, cabeza.y - 4.5, 6.2, 3, '#DC2626');
+      pRect(cabeza.x - 6, cabeza.y - 4, 12, 2, '#991B1B');
+      pRect(cabeza.x + 3, cabeza.y - 3, 7, 2, '#DC2626');
+      pEllipse(cabeza.x - 7, cabeza.y - 6, 2, 2, '#FFFFFF');
+    } else if (ropaPerro === 'panuelo') {
+      pPoly(
+        [
+          [cuello.x1 - 1, cuello.y1 + 1],
+          [cuello.x2 + 1, cuello.y1 + 2],
+          [cuello.x2, cuello.y2 - 1],
+          [cuello.x1, cuello.y2 - 2],
+        ],
+        '#2563EB',
+      );
+      pEllipse(cuello.x2 + 1, cuello.y2 + 1, 2.2, 2.6, '#1D4ED8');
+      pPoly(
+        [
+          [cuello.x2 + 1, cuello.y2 + 2],
+          [cuello.x2 + 4, cuello.y2 + 1],
+          [cuello.x2 + 3, cuello.y2 + 5],
+        ],
+        '#2563EB',
+      );
+      pRect(cuello.x1 + 1, cuello.y1 + 3, 1, 1, '#FFFFFF');
+      pRect(cuello.x2 - 1, cuello.y1 + 5, 1, 1, '#FFFFFF');
+      pRect(cuello.x1 + 2, cuello.y2 - 3, 1, 1, '#FFFFFF');
+    } else if (ropaPerro === 'chullo') {
+      pEllipse(cabeza.x - 1, cabeza.y - 4.5, 6.4, 3.4, '#7C3AED');
+      pRect(cabeza.x - 7, cabeza.y - 3, 3, 8, '#7C3AED');
+      pRect(cabeza.x + 4, cabeza.y - 3, 3, 8, '#7C3AED');
+      pRect(cabeza.x - 7, cabeza.y + 4, 3, 2, '#FACC15');
+      pRect(cabeza.x + 4, cabeza.y + 4, 3, 2, '#FACC15');
+      pRect(cabeza.x - 6, cabeza.y - 4, 12, 2, '#5B21B6');
+      pEllipse(cabeza.x - 7, cabeza.y - 6, 2, 2, '#FFFFFF');
+    } else if (ropaPerro === 'poncho') {
+      pPoly(
+        [
+          [torso.x - 11, torso.y - 3],
+          [torso.x + 12, torso.y - 2],
+          [torso.x + 9, torso.y + 9],
+          [torso.x - 9, torso.y + 9],
+        ],
+        '#059669',
+      );
+      pEllipse(torso.x + 8, torso.y - 2, 3.5, 2.2, '#065F46');
+      pRect(torso.x - 10, torso.y + 2, 20, 1, '#FACC15');
+      pRect(torso.x - 9, torso.y + 5, 18, 1, '#B91C1C');
+      for (let fx = torso.x - 9; fx <= torso.x + 9; fx += 3) {
+        pRect(fx, torso.y + 9, 1, 2, '#FACC15');
+      }
+    }
+  }
+
   // =========================================================================
   // PASE AUTOMÁTICO DE CONTORNO NEGRO DE 1 PÍXEL (ESTILO SPRITE 16-BIT)
   // =========================================================================
@@ -1410,6 +1495,162 @@ export function drawDog(
     ctx.textBaseline = 'middle';
     ctx.fillText(textoBurbuja, Math.round(x), Math.round(yBurbuja + hBox / 2 + 1));
   }
+}
+
+/**
+ * Mascota compañera equipada (Fase 4): la alpaca y la vizcacha trotan junto
+ * al perro sobre el suelo; el halcón sobrevuela por encima. Cosmética pura:
+ * no interactúa con el juego. Sin mascota o sin perro, no dibuja nada.
+ */
+export function drawMascota(
+  ctx: CanvasRenderingContext2D,
+  mascotaId: string | null,
+  dog: Dog | null,
+  now: number,
+): void {
+  if (!mascotaId || !dog) {
+    return;
+  }
+  const { width, height } = ctx.canvas;
+  const u = Math.max(2, Math.round(Math.min(width / 320, height / 240)));
+  const dir = dog.facing ?? (dog.vx < 0 ? -1 : 1);
+  const perroX = dog.x * width;
+  const sueloY = dog.y * height - height * 0.045;
+  const elipse = (cx: number, cy: number, rx: number, ry: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const bloque = (x: number, y: number, w: number, h: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  };
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+
+  if (mascotaId === 'halcon') {
+    const cx = perroX + Math.sin(now / 900) * u * 14 + dir * u * 6;
+    const cy = sueloY - height * 0.3 + Math.sin(now / 280) * u * 3;
+    const ala = Math.sin(now / 110);
+    bloque(cx - dir * u * 7, cy + u, u * 3, u * 1.6, '#6B4226');
+    for (const lado of [-1, 1] as const) {
+      ctx.fillStyle = '#8B5A2B';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + lado * u * 9, cy - u * (2 + ala * 4));
+      ctx.lineTo(cx + lado * u * 8, cy - u * (0.5 + ala * 4));
+      ctx.closePath();
+      ctx.fill();
+    }
+    elipse(cx, cy, u * 4, u * 2.1, '#A9713D');
+    elipse(cx + dir * u * 4, cy - u, u * 1.9, u * 1.7, '#F5EFE0');
+    bloque(cx + dir * u * 5.5, cy - u * 0.5, u * 1.6, u, '#F8B800');
+    bloque(cx + dir * u * 4.4, cy - u * 1.6, u, u, '#111111');
+  } else if (mascotaId === 'alpaca') {
+    const cx = perroX + dir * width * 0.17;
+    const salto = Math.abs(Math.sin(now / 180)) * u * 0.8;
+    elipse(cx, sueloY + u, u * 7, u * 1.4, 'rgba(0, 0, 0, 0.3)');
+    for (const dx of [-4.2, -1.4, 1.6, 4.2] as const) {
+      bloque(cx + dx * u - u * 0.5, sueloY - u * 3.4 - salto, u, u * 3.4, '#E8E0CC');
+    }
+    elipse(cx, sueloY - u * 5 - salto, u * 6.2, u * 3.4, '#FFFFFF');
+    elipse(cx - u * 3, sueloY - u * 7.6 - salto, u * 2, u * 1.4, '#FFFFFF');
+    elipse(cx + u * 2.4, sueloY - u * 7.8 - salto, u * 2.2, u * 1.5, '#FFFFFF');
+    bloque(cx + dir * u * 4 - u * 1.1, sueloY - u * 11.4 - salto, u * 2.2, u * 7, '#FFFFFF');
+    elipse(cx + dir * u * 5.6, sueloY - u * 11.8 - salto, u * 2.3, u * 1.7, '#F5EFE0');
+    bloque(cx + dir * u * 4.4, sueloY - u * 14 - salto, u * 1.1, u * 2.4, '#E8E0CC');
+    bloque(cx + dir * u * 6.6, sueloY - u * 13.6 - salto, u * 1.1, u * 2, '#E8E0CC');
+    bloque(cx + dir * u * 6, sueloY - u * 12.4 - salto, u, u, '#111111');
+    elipse(cx + dir * u * 7.6, sueloY - u * 11.2 - salto, u * 0.9, u * 0.7, '#D8C8A8');
+  } else if (mascotaId === 'vizcacha') {
+    const cx = perroX + dir * width * 0.15;
+    const salto = Math.abs(Math.sin(now / 160)) * u * 0.9;
+    elipse(cx, sueloY + u, u * 5.6, u * 1.2, 'rgba(0, 0, 0, 0.3)');
+    bloque(cx - dir * u * 6.4, sueloY - u * 1.6 - salto, u * 2.4, u * 1.2, '#9A8A70');
+    elipse(cx, sueloY - u * 3.4 - salto, u * 5, u * 2.9, '#B8A88F');
+    elipse(cx - dir * u, sueloY - u * 2.2 - salto, u * 3.2, u * 1.8, '#D8CCB4');
+    for (const dx of [-2.6, 2.6] as const) {
+      bloque(cx + dx * u - u * 0.5, sueloY - u * 1.8 - salto, u, u * 1.8, '#8A7A60');
+    }
+    elipse(cx + dir * u * 4.6, sueloY - u * 5.2 - salto, u * 2.5, u * 2.1, '#CBBFA6');
+    for (const dx of [3.2, 5] as const) {
+      ctx.fillStyle = '#A89878';
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * u, sueloY - u * 6.4 - salto);
+      ctx.lineTo(cx + (dx - 1.4) * u, sueloY - u * 11 - salto);
+      ctx.lineTo(cx + (dx + 0.4) * u, sueloY - u * 11.2 - salto);
+      ctx.closePath();
+      ctx.fill();
+    }
+    bloque(cx + dir * u * 5.4, sueloY - u * 6 - salto, u, u, '#111111');
+    elipse(cx + dir * u * 6.8, sueloY - u * 4.4 - salto, u * 0.8, u * 0.6, '#F8A8B8');
+  }
+  ctx.restore();
+}
+
+/**
+ * Efecto de destello al disparar (Fase 4): forma según el efecto equipado,
+ * con `progreso` 0→1 durante el flash de la mira. El clásico conserva el
+ * cuadrado expansivo histórico.
+ */
+export function drawEfectoDisparo(
+  ctx: CanvasRenderingContext2D,
+  efectoId: string,
+  cx: number,
+  cy: number,
+  radio: number,
+  progreso: number,
+  color: string,
+): void {
+  const p = Math.max(0, Math.min(1, progreso));
+  ctx.save();
+  ctx.globalAlpha = 1 - p;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(2, radio * 0.12);
+  if (efectoId === 'chispa') {
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4 + p * 0.4;
+      const r0 = radio * (0.6 + p * 0.6);
+      const r1 = radio * (1.1 + p * 1.8);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.stroke();
+    }
+  } else if (efectoId === 'anillo') {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radio * (0.7 + p * 2.2), 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (efectoId === 'estrella') {
+    const exterior = radio * (1 + p * 1.5);
+    const interior = radio * 0.45;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4 + p * 0.5 - Math.PI / 2;
+      const r = i % 2 === 0 ? exterior : interior;
+      const x = cx + Math.cos(ang) * r;
+      const y = cy + Math.sin(ang) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (efectoId === 'burbujas') {
+    for (let i = 0; i < 5; i++) {
+      const bx = cx + (i - 2) * radio * 0.55;
+      const by = cy - p * radio * 2.4 - (i % 3) * radio * 0.35;
+      const br = radio * (0.22 + (i % 3) * 0.09) * (1 - p * 0.3);
+      ctx.beginPath();
+      ctx.arc(bx, by, Math.max(1.5, br), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    const lado = Math.round(radio * (1 + p * 1.8)) * 2;
+    ctx.strokeRect(cx - lado / 2, cy - lado / 2, lado, lado);
+  }
+  ctx.restore();
 }
 /**
  * Rachas de viento: trazos horizontales que cruzan el cielo en la dirección

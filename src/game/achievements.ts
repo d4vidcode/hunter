@@ -5,6 +5,11 @@
  */
 import { claveHoyLima, desplazarClave, semillaDeClave, varianteReto } from './seed.ts';
 import { RETICLE_SKIN_IDS, type ReticleSkinId } from './skins.ts';
+import {
+  IDS_EQUIPABLES,
+  obtenerItemTienda,
+  type TipoItemTienda,
+} from './catalogo.ts';
 
 export type AchievementId =
   | 'primerave'
@@ -114,6 +119,27 @@ export interface ProgressionState {
   monedas: number;
   /** Miras compradas con monedas (la clásica es siempre propia). */
   mirasCompradas: ReticleSkinId[];
+  /** Historial de movimientos de monedas (Fase 3b), del más antiguo al reciente. */
+  movimientos: MovimientoMoneda[];
+  /** Días cuyo premio de top 10 ya se cobró (idempotencia, Fase 3b). */
+  top10Premiados: string[];
+  /** Ítems de la tienda ya comprados (Fase 4): miras, ropa, efectos y
+   *  mascotas, por id de catálogo. Migrado desde `mirasCompradas`. */
+  tiendaCompradas: string[];
+  /** Ropa equipada del perro (id de catálogo) o null si no lleva ninguna. */
+  ropaPerro: string | null;
+  /** Efecto de disparo equipado (id de catálogo; `clasico` por defecto). */
+  efectoDisparo: string;
+  /** Mascota compañera equipada (id de catálogo) o null si no hay ninguna. */
+  mascota: string | null;
+}
+
+/** Un movimiento del ledger de monedas: cantidad (+/−) y saldo resultante. */
+export interface MovimientoMoneda {
+  fecha: string;
+  concepto: string;
+  cantidad: number;
+  saldo: number;
 }
 
 export const EMPTY_PROGRESSION: ProgressionState = {
@@ -124,12 +150,24 @@ export const EMPTY_PROGRESSION: ProgressionState = {
   retosProgreso: {},
   monedas: 0,
   mirasCompradas: [],
+  movimientos: [],
+  top10Premiados: [],
+  tiendaCompradas: [],
+  ropaPerro: null,
+  efectoDisparo: 'clasico',
+  mascota: null,
 };
 
 /** Monedas por cada meta diaria cumplida por primera vez ese día (Fase 3). */
 export const MONEDAS_POR_META = 10;
 /** Extra al completar las 3 metas del día por primera vez (total diario: 50). */
 export const MONEDAS_EXTRA_TODAS = 20;
+/** Premio al completar el día en que la racha llega a un múltiplo de 7 (Fase 3b). */
+export const MONEDAS_RACHA = 150;
+/** Premio por terminar en el top 10 de un día, al día siguiente (Fase 3b). */
+export const MONEDAS_TOP10 = 30;
+/** Máximo de movimientos que se conserva en el ledger guardado. */
+export const MOVIMIENTOS_MAX = 200;
 
 /** Precio en monedas de cada skin de mira (la clásica va incluida). */
 export const PRECIO_MIRAS: Record<ReticleSkinId, number> = {
@@ -142,7 +180,42 @@ export const PRECIO_MIRAS: Record<ReticleSkinId, number> = {
 
 /** ¿La mira ya es del jugador? La clásica siempre; las demás, si las compró. */
 export function esMiraPropia(state: ProgressionState, id: ReticleSkinId): boolean {
-  return id === 'clasica' || (state.mirasCompradas ?? []).includes(id);
+  return (
+    id === 'clasica' ||
+    (state.mirasCompradas ?? []).includes(id) ||
+    (state.tiendaCompradas ?? []).includes(id)
+  );
+}
+
+/** ¿El ítem de tienda ya es del jugador? Los de precio 0 siempre; el resto,
+ *  si está en `tiendaCompradas` (o en `mirasCompradas` para las miras). */
+export function esItemPropio(state: ProgressionState, id: string): boolean {
+  const item = obtenerItemTienda(id);
+  if (!item) {
+    return false;
+  }
+  if (item.precio === 0) {
+    return true;
+  }
+  return (
+    (state.tiendaCompradas ?? []).includes(id) ||
+    (item.tipo === 'mira' && (state.mirasCompradas ?? []).includes(id as ReticleSkinId))
+  );
+}
+
+/** Aplica movimientos al saldo y los anota en el ledger (saldo nunca < 0). */
+function aplicarMovimientos(
+  state: ProgressionState,
+  movimientos: readonly { concepto: string; cantidad: number }[],
+  now: number,
+): ProgressionState {
+  let saldo = Math.max(0, Math.floor(state.monedas ?? 0));
+  const ledger: MovimientoMoneda[] = [...(state.movimientos ?? [])];
+  for (const mov of movimientos) {
+    saldo = Math.max(0, saldo + Math.trunc(mov.cantidad));
+    ledger.push({ fecha: new Date(now).toISOString(), concepto: mov.concepto, cantidad: mov.cantidad, saldo });
+  }
+  return { ...state, monedas: saldo, movimientos: ledger.slice(-MOVIMIENTOS_MAX) };
 }
 
 export const PROGRESSION_STORAGE_KEY = 'mata-patos-ar.progression.v1';
@@ -347,6 +420,64 @@ export function sanitizeProgression(raw: Partial<ProgressionState> | null | unde
       ),
     ),
   ];
+  const movimientos: MovimientoMoneda[] = [];
+  if (Array.isArray(raw?.movimientos)) {
+    for (const mov of raw.movimientos) {
+      if (typeof mov !== 'object' || mov === null) continue;
+      const m = mov as Partial<MovimientoMoneda>;
+      if (
+        typeof m.fecha === 'string' &&
+        m.fecha.length > 0 &&
+        typeof m.concepto === 'string' &&
+        m.concepto.length > 0 &&
+        typeof m.cantidad === 'number' &&
+        Number.isFinite(m.cantidad) &&
+        m.cantidad !== 0 &&
+        typeof m.saldo === 'number' &&
+        Number.isFinite(m.saldo)
+      ) {
+        movimientos.push({
+          fecha: m.fecha,
+          concepto: m.concepto,
+          cantidad: Math.trunc(m.cantidad),
+          saldo: Math.max(0, Math.floor(m.saldo)),
+        });
+      }
+    }
+  }
+  const top10Raw = Array.isArray(raw?.top10Premiados) ? raw.top10Premiados : [];
+  const top10Premiados = [
+    ...new Set(
+      top10Raw.filter((c): c is string => typeof c === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c)),
+    ),
+  ].slice(-60);
+  // Tienda (Fase 4): ítems comprados válidos del catálogo (los de precio 0
+  // no se listan: ya son propios). Migración: las miras compradas en la
+  // Fase 3 pasan a formar parte de `tiendaCompradas`.
+  const tiendaRaw = Array.isArray(raw?.tiendaCompradas) ? raw.tiendaCompradas : [];
+  const tiendaCompradas = [
+    ...new Set([
+      ...mirasCompradas,
+      ...tiendaRaw.filter(
+        (id): id is string =>
+          typeof id === 'string' &&
+          obtenerItemTienda(id) !== undefined &&
+          (obtenerItemTienda(id)?.precio ?? 0) > 0,
+      ),
+    ]),
+  ];
+  // Equipamiento: solo se conserva si el ítem es del tipo correcto y ya es
+  // propio; en caso contrario vuelve al valor por defecto.
+  const equipadoValido = (tipo: 'ropa' | 'efecto' | 'mascota', valor: unknown): string | null => {
+    if (typeof valor !== 'string' || !(IDS_EQUIPABLES[tipo] as readonly string[]).includes(valor)) {
+      return null;
+    }
+    const item = obtenerItemTienda(valor);
+    return item && (item.precio === 0 || tiendaCompradas.includes(valor)) ? valor : null;
+  };
+  const ropaPerro = equipadoValido('ropa', raw?.ropaPerro);
+  const efectoDisparo = equipadoValido('efecto', raw?.efectoDisparo) ?? 'clasico';
+  const mascota = equipadoValido('mascota', raw?.mascota);
   return {
     stats,
     unlocked,
@@ -355,6 +486,12 @@ export function sanitizeProgression(raw: Partial<ProgressionState> | null | unde
     retosProgreso,
     monedas: numeroSano(raw?.monedas),
     mirasCompradas,
+    movimientos: movimientos.slice(-MOVIMIENTOS_MAX),
+    top10Premiados,
+    tiendaCompradas,
+    ropaPerro,
+    efectoDisparo,
+    mascota,
   };
 }
 
@@ -371,6 +508,12 @@ export function loadProgression(
       retosProgreso: {},
       monedas: 0,
       mirasCompradas: [],
+      movimientos: [],
+      top10Premiados: [],
+      tiendaCompradas: [],
+      ropaPerro: null,
+      efectoDisparo: 'clasico',
+      mascota: null,
     };
   }
   try {
@@ -384,6 +527,12 @@ export function loadProgression(
         retosProgreso: {},
         monedas: 0,
         mirasCompradas: [],
+        movimientos: [],
+        top10Premiados: [],
+        tiendaCompradas: [],
+        ropaPerro: null,
+        efectoDisparo: 'clasico',
+        mascota: null,
       };
     }
     return sanitizeProgression(JSON.parse(raw) as Partial<ProgressionState>);
@@ -396,6 +545,12 @@ export function loadProgression(
       retosProgreso: {},
       monedas: 0,
       mirasCompradas: [],
+      movimientos: [],
+      top10Premiados: [],
+      tiendaCompradas: [],
+      ropaPerro: null,
+      efectoDisparo: 'clasico',
+      mascota: null,
     };
   }
 }
@@ -462,7 +617,14 @@ function fusionarDia(
   dificultad: 'normal' | 'hard',
   marcas: MarcasDia,
   now: number,
-): { dia: RetoDiaProgreso; nuevasMetas: MetaDiaId[]; monedasGanadas: number } {
+): {
+  dia: RetoDiaProgreso;
+  nuevasMetas: MetaDiaId[];
+  monedasGanadas: number;
+  movimientos: { concepto: string; cantidad: number }[];
+  /** true si hoy se completó el trío por primera vez en esta llamada. */
+  transicionaCompleto: boolean;
+} {
   const base = previo ?? RETO_VACIO;
   const objetivos = objetivosMetasDia(dificultad);
   const mejorRonda = Math.max(base.mejorRonda, numeroSano(marcas.ronda));
@@ -487,9 +649,17 @@ function fusionarDia(
     base.metasCumplidas.cacerias != null &&
     base.metasCumplidas.puntos != null;
   // Monedas (Fase 3): solo por metas nuevas de hoy; el extra sale una sola
-  // vez, cuando se completa el trío por primera vez.
-  const monedasGanadas =
-    nuevasMetas.length * MONEDAS_POR_META + (todas && !antesTodas ? MONEDAS_EXTRA_TODAS : 0);
+  // vez, cuando se completa el trío por primera vez. Cada concepto va al
+  // ledger por separado (Fase 3b).
+  const movimientos: { concepto: string; cantidad: number }[] = nuevasMetas.map((id) => ({
+    concepto: `meta:${id}`,
+    cantidad: MONEDAS_POR_META,
+  }));
+  const transicionaCompleto = todas && !antesTodas;
+  if (transicionaCompleto) {
+    movimientos.push({ concepto: 'extra:todas', cantidad: MONEDAS_EXTRA_TODAS });
+  }
+  const monedasGanadas = movimientos.reduce((total, m) => total + m.cantidad, 0);
   return {
     dia: {
       mejorPuntuacion,
@@ -501,7 +671,23 @@ function fusionarDia(
     },
     nuevasMetas,
     monedasGanadas,
+    movimientos,
+    transicionaCompleto,
   };
+}
+
+/** Premio de racha (Fase 3b): +150 solo en el día en que la racha al
+ *  completar el trío llega a un múltiplo de 7. Al ser la transición a
+ *  completo de ese día, no puede cobrarse dos veces para el mismo día. */
+function movimientoRachaSiAplica(
+  retosProgreso: Record<string, RetoDiaProgreso>,
+  clave: string,
+  transicionaCompleto: boolean,
+): { concepto: string; cantidad: number } | null {
+  if (!transicionaCompleto) return null;
+  const racha = rachaRetosHoy(clave, retosProgreso);
+  if (racha === 0 || racha % 7 !== 0) return null;
+  return { concepto: `racha:${racha}`, cantidad: MONEDAS_RACHA };
 }
 
 /** Registra en vivo el avance del reto de hoy (solo la clave de hoy en Lima
@@ -518,20 +704,50 @@ export function registrarAvanceDia(
   if (clave !== claveHoyLima(new Date(now))) {
     return { state: actual, nuevasMetas: [], monedasGanadas: 0 };
   }
-  const { dia, nuevasMetas, monedasGanadas } = fusionarDia(
+  const fusion = fusionarDia(
     actual.retosProgreso[clave],
     dificultad,
     marcas,
     now,
   );
-  const state: ProgressionState = {
-    ...actual,
-    retoActivoClave: clave,
-    retosProgreso: { ...actual.retosProgreso, [clave]: dia },
-    monedas: (actual.monedas ?? 0) + monedasGanadas,
-  };
+  const retosProgreso = { ...actual.retosProgreso, [clave]: fusion.dia };
+  const movRacha = movimientoRachaSiAplica(retosProgreso, clave, fusion.transicionaCompleto);
+  const movimientos = movRacha ? [...fusion.movimientos, movRacha] : fusion.movimientos;
+  const conSaldo = aplicarMovimientos(
+    { ...actual, retoActivoClave: clave, retosProgreso },
+    movimientos,
+    now,
+  );
+  // Al completar las 3 metas en vivo, el día cuenta como reto cumplido
+  // (dailyCompleted + retosCompletados + logro «Reto cumplido»): sin esto,
+  // recordRun veía el día ya completo y nunca lo contaba.
+  let state = conSaldo;
+  if (fusion.transicionaCompleto) {
+    const stats: ProgressionStats = {
+      ...conSaldo.stats,
+      dailyCompleted: conSaldo.stats.dailyCompleted + 1,
+    };
+    const unlocked = { ...conSaldo.unlocked };
+    for (const id of checkAchievements(stats)) {
+      if (!(id in unlocked)) {
+        unlocked[id] = new Date(now).toISOString();
+      }
+    }
+    state = {
+      ...conSaldo,
+      stats,
+      unlocked,
+      retosCompletados: conSaldo.retosCompletados.includes(clave)
+        ? conSaldo.retosCompletados
+        : [...conSaldo.retosCompletados, clave].slice(-60),
+    };
+  }
   saveProgression(state, storage);
-  return { state, nuevasMetas, monedasGanadas };
+  return {
+    state,
+    nuevasMetas: fusion.nuevasMetas,
+    monedasGanadas: movimientos.reduce((total, m) => total + m.cantidad, 0),
+  };
 }
 
 /** Contadores de una partida terminada, listos para acumular. */
@@ -573,7 +789,7 @@ export function recordRun(
   const esRetoHoy = run.daily && retoClaveValida === claveHoyLima(new Date(now));
   let retosProgreso: Record<string, RetoDiaProgreso> = { ...(actual.retosProgreso ?? {}) };
   let todasMetasHoy = false;
-  let monedasGanadas = 0;
+  let movimientosDia: { concepto: string; cantidad: number }[] = [];
   if (esRetoHoy && retoClaveValida) {
     const antesTodas = retoCompletoEn(retoClaveValida, retosProgreso[retoClaveValida]);
     const dificultad = varianteReto(semillaDeClave(retoClaveValida)).dificultad;
@@ -589,9 +805,12 @@ export function recordRun(
       now,
     );
     const dia = fusion.dia;
-    // Si el registro en vivo ya pagó las metas, aquí no se paga de nuevo.
-    monedasGanadas = fusion.monedasGanadas;
     retosProgreso = { ...retosProgreso, [retoClaveValida]: dia };
+    // Si el registro en vivo ya pagó las metas, aquí no se paga de nuevo:
+    // fusionarDia solo devuelve movimientos por metas nuevas en esta llamada.
+    movimientosDia = [...fusion.movimientos];
+    const movRacha = movimientoRachaSiAplica(retosProgreso, retoClaveValida, fusion.transicionaCompleto);
+    if (movRacha) movimientosDia.push(movRacha);
     // Solo cuenta el día en que las 3 metas se completan por primera vez.
     todasMetasHoy = !antesTodas && retoCompletoEn(retoClaveValida, dia);
   }
@@ -621,13 +840,19 @@ export function recordRun(
   if (esRetoHoy && todasMetasHoy && retoClaveValida && !retosCompletados.includes(retoClaveValida)) {
     retosCompletados.push(retoClaveValida);
   }
-  const state: ProgressionState = {
+  const estadoBase: ProgressionState = {
     stats,
     unlocked,
     retosCompletados: retosCompletados.slice(-60),
     retosProgreso,
-    monedas: (actual.monedas ?? 0) + monedasGanadas,
+    monedas: actual.monedas ?? 0,
     mirasCompradas: actual.mirasCompradas ?? [],
+    movimientos: actual.movimientos ?? [],
+    top10Premiados: actual.top10Premiados ?? [],
+    tiendaCompradas: actual.tiendaCompradas ?? [...(actual.mirasCompradas ?? [])],
+    ropaPerro: actual.ropaPerro ?? null,
+    efectoDisparo: actual.efectoDisparo ?? 'clasico',
+    mascota: actual.mascota ?? null,
     // Jugar un reto diario lo deja seteado como día activo (logro del día).
     retoActivoClave:
       run.daily &&
@@ -636,8 +861,52 @@ export function recordRun(
         ? run.retoClave
         : (actual.retoActivoClave ?? null),
   };
+  const state = aplicarMovimientos(estadoBase, movimientosDia, now);
   saveProgression(state, storage);
   return { state, newlyUnlocked };
+}
+
+export interface ComprarItemResult {
+  state: ProgressionState;
+  /** true si el ítem quedó comprado (o ya lo era); false si faltan monedas o no existe. */
+  comprada: boolean;
+}
+
+/** Compra un ítem de la tienda con monedas (Fase 4): descuenta el precio una
+ *  sola vez, lo anota en el ledger y persiste la compra. Sin saldo suficiente
+ *  no cobra ni compra. Las miras conservan el concepto legado
+ *  `compra:mira:<id>` y quedan también en `mirasCompradas`. */
+export function comprarItem(
+  id: string,
+  storage: StorageLike | null = defaultStorage(),
+  now: number = Date.now(),
+): ComprarItemResult {
+  const actual = loadProgression(storage);
+  const item = obtenerItemTienda(id);
+  if (!item) {
+    return { state: actual, comprada: false };
+  }
+  if (esItemPropio(actual, id)) {
+    return { state: actual, comprada: true };
+  }
+  const precio = item.precio;
+  if ((actual.monedas ?? 0) < precio) {
+    return { state: actual, comprada: false };
+  }
+  const esMira = item.tipo === 'mira';
+  const state = aplicarMovimientos(
+    {
+      ...actual,
+      tiendaCompradas: [...(actual.tiendaCompradas ?? []), id],
+      mirasCompradas: esMira
+        ? [...(actual.mirasCompradas ?? []), id as ReticleSkinId]
+        : (actual.mirasCompradas ?? []),
+    },
+    [{ concepto: esMira ? `compra:mira:${id}` : `compra:${id}`, cantidad: -precio }],
+    now,
+  );
+  saveProgression(state, storage);
+  return { state, comprada: true };
 }
 
 export interface ComprarMiraResult {
@@ -646,25 +915,86 @@ export interface ComprarMiraResult {
   comprada: boolean;
 }
 
-/** Compra una skin de mira con monedas (Fase 3): descuenta el precio una
- *  sola vez y persiste la compra. Sin saldo suficiente no cobra ni compra. */
+/** Compra una skin de mira con monedas (Fase 3); delega en `comprarItem`. */
 export function comprarMira(
   id: ReticleSkinId,
   storage: StorageLike | null = defaultStorage(),
 ): ComprarMiraResult {
+  const resultado = comprarItem(id, storage);
+  return { state: resultado.state, comprada: resultado.comprada };
+}
+
+export type TipoEquipable = Exclude<TipoItemTienda, 'mira'>;
+
+export interface EquiparItemResult {
+  state: ProgressionState;
+  /** true si el equipamiento quedó aplicado; false si el ítem no es propio o no es de ese tipo. */
+  equipado: boolean;
+}
+
+/** Equipa ropa, efecto de disparo o mascota (Fase 4): solo ítems ya comprados
+ *  del tipo correcto. `id = null` quita la ropa o la mascota (el efecto no se
+ *  quita: vuelve a `clasico` equipando ese ítem gratuito). */
+export function equiparItem(
+  tipo: TipoEquipable,
+  id: string | null,
+  storage: StorageLike | null = defaultStorage(),
+): EquiparItemResult {
   const actual = loadProgression(storage);
-  if (esMiraPropia(actual, id)) {
-    return { state: actual, comprada: true };
+  if (id === null) {
+    if (tipo === 'efecto') {
+      return { state: actual, equipado: false };
+    }
+    const state: ProgressionState =
+      tipo === 'ropa' ? { ...actual, ropaPerro: null } : { ...actual, mascota: null };
+    saveProgression(state, storage);
+    return { state, equipado: true };
   }
-  const precio = PRECIO_MIRAS[id];
-  if ((actual.monedas ?? 0) < precio) {
-    return { state: actual, comprada: false };
+  const item = obtenerItemTienda(id);
+  if (!item || item.tipo !== tipo || !esItemPropio(actual, id)) {
+    return { state: actual, equipado: false };
   }
-  const state: ProgressionState = {
-    ...actual,
-    monedas: (actual.monedas ?? 0) - precio,
-    mirasCompradas: [...(actual.mirasCompradas ?? []), id],
-  };
+  const state: ProgressionState =
+    tipo === 'ropa'
+      ? { ...actual, ropaPerro: id }
+      : tipo === 'efecto'
+        ? { ...actual, efectoDisparo: id }
+        : { ...actual, mascota: id };
   saveProgression(state, storage);
-  return { state, comprada: true };
+  return { state, equipado: true };
+}
+
+export interface PremioTop10Result {
+  state: ProgressionState;
+  /** true si el premio se pagó en esta llamada. */
+  premiado: boolean;
+}
+
+/** Paga el premio de top 10 (+30) de un día ya cerrado (Fase 3b): solo si
+ *  la posición es 1–10 y ese día aún no se premió (idempotente). */
+export function registrarPremioTop10(
+  claveDia: string,
+  posicion: number | null,
+  storage: StorageLike | null = defaultStorage(),
+  now: number = Date.now(),
+): PremioTop10Result {
+  const actual = loadProgression(storage);
+  const yaPremiado = (actual.top10Premiados ?? []).includes(claveDia);
+  if (
+    yaPremiado ||
+    posicion == null ||
+    !Number.isInteger(posicion) ||
+    posicion < 1 ||
+    posicion > 10 ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(claveDia)
+  ) {
+    return { state: actual, premiado: false };
+  }
+  const state = aplicarMovimientos(
+    { ...actual, top10Premiados: [...(actual.top10Premiados ?? []), claveDia] },
+    [{ concepto: `top10:${claveDia}`, cantidad: MONEDAS_TOP10 }],
+    now,
+  );
+  saveProgression(state, storage);
+  return { state, premiado: true };
 }

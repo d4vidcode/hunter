@@ -19,8 +19,10 @@ import {
   type AchievementId,
   type LogroDiaObjetivo,
   type MetaDiaId,
+  type MovimientoMoneda,
   type ProgressionStats,
   type RetoDiaProgreso,
+  type TipoEquipable,
 } from '../game/achievements';
 import {
   claveHoyLima,
@@ -41,6 +43,10 @@ import {
   type RespuestaRanking,
 } from '../services/rankingApi';
 import { WelcomeLiveBackground } from './WelcomeLiveBackground';
+import { itemsPorTipo, obtenerItemTienda, type TipoItemTienda } from '../game/catalogo';
+import { createDog, DOG_Y } from '../game/dog';
+import { drawDog, drawEfectoDisparo, drawMascota, drawScene3D } from '../game/render';
+import { RETICLE_SKINS, type DogSkinId, type ReticleSkinId } from '../game/skins';
 
 interface WelcomeScreenProps {
   onPlay: () => void;
@@ -71,6 +77,23 @@ interface WelcomeScreenProps {
   onRankingNombreChange?: (nombre: string) => void;
   /** Saldo de monedas del reto diario (Fase 3). */
   monedas?: number;
+  /** Historial de movimientos de monedas (Fase 3b), del más antiguo al reciente. */
+  movimientos?: MovimientoMoneda[];
+  /** Ítems de la tienda ya comprados (Fase 4). */
+  tiendaCompradas?: string[];
+  /** Ropa equipada del perro (Fase 4) o null. */
+  ropaPerro?: string | null;
+  /** Efecto de disparo equipado (Fase 4). */
+  efectoDisparo?: string;
+  /** Mascota equipada (Fase 4) o null. */
+  mascota?: string | null;
+  /** Mira equipada (para marcarla en la tienda). */
+  reticleSkin?: ReticleSkinId;
+  /** Skin efectiva del perro (preview de la tienda y fondo vivo). */
+  dogSkin?: DogSkinId;
+  onComprarItem?: (id: string) => void;
+  onEquiparItem?: (tipo: TipoEquipable, id: string | null) => void;
+  onEquiparMira?: (id: ReticleSkinId) => void;
   /** Estadísticas acumuladas (para las barras de progreso de los logros). */
   statsProgreso?: ProgressionStats;
   controlMode: ControlMode;
@@ -81,7 +104,7 @@ interface WelcomeScreenProps {
 }
 
 type Beep = (freq?: number, duration?: number) => void;
-type Panel = 'ayuda' | 'top' | 'reto';
+type Panel = 'ayuda' | 'top' | 'reto' | 'tienda';
 
 /* ============================================================
    Tokens retro
@@ -569,6 +592,16 @@ export function WelcomeScreen({
   rankingNombre = '',
   onRankingNombreChange,
   monedas = 0,
+  movimientos = [],
+  tiendaCompradas = [],
+  ropaPerro = null,
+  efectoDisparo = 'clasico',
+  mascota = null,
+  reticleSkin = 'clasica',
+  dogSkin = 'cobrizo',
+  onComprarItem,
+  onEquiparItem,
+  onEquiparMira,
   statsProgreso,
   controlMode,
   onControlModeChange,
@@ -596,6 +629,32 @@ export function WelcomeScreen({
   };
   const [soundOn, setSoundOn] = useState(true);
   const [panel, setPanel] = useState<Panel | null>(null);
+  /** Vista previa de la tienda (Fase 4): ropa/mascota/efecto candidatos a probar. */
+  const [tiendaPreview, setTiendaPreview] = useState({
+    ropa: ropaPerro,
+    mascota,
+    efecto: efectoDisparo,
+  });
+  const tiendaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (panel !== 'tienda') return;
+    const canvas = tiendaCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    const now = performance.now();
+    drawScene3D(ctx, now);
+    const dog = createDog(now);
+    dog.x = 0.36;
+    dog.y = DOG_Y;
+    dog.vx = 0.05;
+    dog.facing = 1;
+    dog.state = 'walking';
+    dog.stateSince = now - 10000;
+    drawDog(ctx, dog, now, dogSkin, tiendaPreview.ropa);
+    drawMascota(ctx, tiendaPreview.mascota, dog, now);
+    drawEfectoDisparo(ctx, tiendaPreview.efecto, canvas.width * 0.8, canvas.height * 0.35, 12, 0.25, '#FACC15');
+  }, [panel, tiendaPreview, dogSkin]);
   /** Pestaña activa dentro del modal «Reto de hoy». */
   const [retoTab, setRetoTab] = useState<'hoy' | 'ranking' | 'calendario' | 'logros'>('hoy');
   /** Reloj para la cuenta atrás hasta el próximo reto (medianoche Lima). */
@@ -727,6 +786,38 @@ export function WelcomeScreen({
     const s = String(totalSegundos % 60).padStart(2, '0');
     return `${h}:${m}:${s}`;
   })();
+  /** Etiqueta legible de un concepto del ledger de monedas. */
+  const etiquetaMovimiento = (concepto: string): string => {
+    if (concepto.startsWith('meta:')) return `Meta de ${concepto.slice(5)}`;
+    if (concepto === 'extra:todas') return 'Completar las 3 metas';
+    if (concepto.startsWith('racha:')) return `Racha de ${concepto.slice(6)} días`;
+    if (concepto.startsWith('top10:')) return 'Top 10 del día';
+    if (concepto.startsWith('compra:mira:')) return `Compra: mira ${concepto.slice(11)}`;
+    if (concepto.startsWith('compra:'))
+      return `Compra: ${obtenerItemTienda(concepto.slice(7))?.nombre ?? concepto.slice(7)}`;
+    return concepto;
+  };
+
+  /** Tienda (Fase 4): propiedad, equipamiento y botones por ítem. */
+  const esItemPropioTienda = (id: string) =>
+    (obtenerItemTienda(id)?.precio ?? 0) === 0 || tiendaCompradas.includes(id);
+  const estaEquipado = (tipo: TipoItemTienda, id: string) =>
+    tipo === 'mira'
+      ? reticleSkin === id
+      : tipo === 'ropa'
+        ? ropaPerro === id
+        : tipo === 'efecto'
+          ? efectoDisparo === id
+          : mascota === id;
+  const equiparDesdeTienda = (tipo: TipoItemTienda, id: string) => {
+    if (tipo === 'mira') onEquiparMira?.(id as ReticleSkinId);
+    else onEquiparItem?.(tipo, id);
+  };
+  const verEnPreview = (tipo: TipoItemTienda, id: string) => {
+    if (tipo === 'ropa') setTiendaPreview((p) => ({ ...p, ropa: id }));
+    else if (tipo === 'mascota') setTiendaPreview((p) => ({ ...p, mascota: id }));
+    else if (tipo === 'efecto') setTiendaPreview((p) => ({ ...p, efecto: id }));
+  };
 
   const accesos: { id: Panel; icono: string; titulo: string; dato: string }[] = [
     { id: 'ayuda', icono: '🎮', titulo: 'Cómo jugar', dato: 'Gestos y reglas' },
@@ -757,7 +848,7 @@ export function WelcomeScreen({
         style={FONT_BODY}
         className="relative flex min-h-dvh w-full select-none tracking-wide flex-col items-center overflow-x-hidden text-white"
       >
-        <WelcomeLiveBackground />
+        <WelcomeLiveBackground dogSkin={dogSkin} ropaPerro={ropaPerro} mascota={mascota} />
         {/* Velo para separar la interfaz del paisaje animado */}
         <div
           aria-hidden="true"
@@ -770,7 +861,7 @@ export function WelcomeScreen({
             <div className={`${SUPERFICIE} flex gap-1 p-2`}>
               <span
                 aria-label={`Saldo: ${monedas} monedas`}
-                title="Monedas del reto diario: +10 por meta, +20 extra por las 3. Gástalas en miras (Ajustes)"
+                title="Monedas del reto diario: +10 por meta, +20 extra por las 3. Gástalas en la Tienda"
                 className="flex items-center px-2 text-xl text-[#FACC15]"
               >
                 🪙 {monedas}
@@ -793,6 +884,16 @@ export function WelcomeScreen({
                   <span className="hidden sm:inline">Música</span>
                 </ToolbarButton>
               )}
+              <ToolbarButton
+                onClick={conClic(() => {
+                  setTiendaPreview({ ropa: ropaPerro, mascota, efecto: efectoDisparo });
+                  setPanel('tienda');
+                })}
+                label={`Tienda · ${monedas} monedas`}
+              >
+                <span aria-hidden="true">🛒</span>
+                <span className="hidden sm:inline">Tienda</span>
+              </ToolbarButton>
               <ToolbarButton onClick={conClic(onOpenSettings)} label="Ajustes">
                 <span aria-hidden="true">⚙️</span>
                 <span className="hidden sm:inline">Ajustes</span>
@@ -1038,8 +1139,31 @@ export function WelcomeScreen({
                 </span>{' '}
                 (medianoche Lima)
                 <br />
-                🪙 +10 por meta · +20 extra por las 3 (total +50)
+                🪙 +10 por meta · +20 extra por las 3 (total +50) · +150 por racha de 7 días · +30
+                si quedas en el top 10 (al día siguiente)
               </p>
+              {movimientos.length > 0 && (
+                <section aria-label="Movimientos recientes de monedas" className="mb-3">
+                  <h3 style={FONT_DISPLAY} className="mb-1.5 text-base font-bold text-[#FACC15]">
+                    🪙 Movimientos
+                  </h3>
+                  <ul className="divide-y divide-white/[0.07] border-4 border-black bg-[#0A1222]">
+                    {[...movimientos].slice(-6).reverse().map((mov, i) => (
+                      <li key={`${mov.fecha}-${i}`} className="flex items-center gap-2 px-3 py-1.5 text-lg">
+                        <span className="min-w-0 flex-1 truncate text-white/85">
+                          {etiquetaMovimiento(mov.concepto)}
+                        </span>
+                        <span className={mov.cantidad >= 0 ? 'text-[#5FD068]' : 'text-[#FF8FA3]'}>
+                          {mov.cantidad >= 0 ? `+${mov.cantidad}` : mov.cantidad} 🪙
+                        </span>
+                        <span className="w-14 shrink-0 text-right text-base text-white/50">
+                          saldo {mov.saldo}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               <button
                 type="button"
                 disabled={isRequesting}
@@ -1064,7 +1188,8 @@ export function WelcomeScreen({
                 🏆 Top 10 del reto de hoy por menor tiempo completando las 3 metas
                 {retoHoy ? ` (${retoHoy.dificultad === 'hard' ? '🔥 difícil' : 'normal'})` : ''}.
                 El tiempo es de juego activo (las pausas no cuentan) y se envía al terminar la
-                partida o al salir con las metas ya cumplidas.
+                partida o al salir con las metas ya cumplidas. Terminar en el top 10 paga +🪙30
+                al día siguiente.
               </p>
               {!rankingConfigurado ? (
                 <>
@@ -1554,6 +1679,124 @@ export function WelcomeScreen({
               }
             />
           )}
+        </Modal>
+        <Modal
+          open={panel === 'tienda'}
+          onClose={closePanel}
+          title="Tienda"
+          titleId="tienda-title"
+          footer="Solo cosméticos: sin ventajas en el juego · las monedas se ganan en el reto diario"
+        >
+          <p className="mb-3 text-xl text-white/85">
+            🪙 Saldo: <strong className="text-[#FACC15]">{monedas} monedas</strong> · Pulsa 👁 Vista
+            previa para ver el ítem puesto en el perro antes de equiparlo.
+          </p>
+          <canvas
+            ref={tiendaCanvasRef}
+            width={640}
+            height={360}
+            aria-label="Vista previa del perro con la ropa, mascota y efecto elegidos"
+            className="mb-4 w-full border-4 border-black [image-rendering:pixelated]"
+          />
+          {(['mira', 'ropa', 'efecto', 'mascota'] as TipoItemTienda[]).map((tipo) => (
+            <section key={tipo} className="mb-5">
+              <h3 style={FONT_DISPLAY} className="mb-2 text-lg font-bold text-[#FACC15]">
+                {
+                  {
+                    mira: '🎯 Miras',
+                    ropa: '🐕 Ropa del perro',
+                    efecto: '💥 Efectos de disparo',
+                    mascota: '🦙 Mascotas',
+                  }[tipo]
+                }
+              </h3>
+              <ul className="space-y-2">
+                {itemsPorTipo(tipo).map((item) => {
+                  const propio = esItemPropioTienda(item.id);
+                  const equipado = estaEquipado(tipo, item.id);
+                  const faltan = Math.max(0, item.precio - monedas);
+                  const btnTienda = `cursor-pointer border-4 border-black px-3 py-1.5 text-lg font-bold shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 ${PULSABLE} ${FOCO}`;
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex items-center gap-3 border-4 border-black bg-black/30 p-3"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex h-12 w-12 shrink-0 items-center justify-center bg-black/40 text-3xl"
+                      >
+                        {item.emoji}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 text-xl text-white">
+                          {item.nombre}
+                          {tipo === 'mira' && (
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-3.5 w-3.5 border border-black"
+                              style={{
+                                background: RETICLE_SKINS[item.id as ReticleSkinId].armed,
+                              }}
+                            />
+                          )}
+                        </span>
+                        <span className="block text-lg leading-snug text-white/70">
+                          {item.descripcion}
+                        </span>
+                        <span className="block text-base font-bold text-[#FACC15]">
+                          {propio ? '✔ Ya es tuyo' : `🪙 ${item.precio}`}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 flex-col gap-1.5">
+                        {!propio && (
+                          <button
+                            type="button"
+                            disabled={faltan > 0 || !onComprarItem}
+                            onClick={conClic(() => onComprarItem?.(item.id))}
+                            className={`${btnTienda} bg-[#FACC15] text-[#0F172A]`}
+                          >
+                            🛒 Comprar{faltan > 0 ? ` (faltan ${faltan})` : ''}
+                          </button>
+                        )}
+                        {propio && !equipado && (
+                          <button
+                            type="button"
+                            onClick={conClic(() => equiparDesdeTienda(tipo, item.id))}
+                            className={`${btnTienda} bg-[#5FD068] text-[#0B2410]`}
+                          >
+                            Equipar
+                          </button>
+                        )}
+                        {equipado && (
+                          <span className="border-4 border-[#5FD068] px-3 py-1.5 text-center text-lg font-bold text-[#5FD068]">
+                            ✔ Equipado
+                          </span>
+                        )}
+                        {equipado && (tipo === 'ropa' || tipo === 'mascota') && (
+                          <button
+                            type="button"
+                            onClick={conClic(() => onEquiparItem?.(tipo, null))}
+                            className={`${btnTienda} bg-[#233A63] text-white`}
+                          >
+                            Quitar
+                          </button>
+                        )}
+                        {tipo !== 'mira' && (
+                          <button
+                            type="button"
+                            onClick={conClic(() => verEnPreview(tipo, item.id))}
+                            className={`${btnTienda} bg-[#22D3EE] text-[#083344]`}
+                          >
+                            👁 Vista previa
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
         </Modal>
       </main>
     </>

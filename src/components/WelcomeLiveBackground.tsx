@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import type { Species } from '../game/config';
 import { createDog, DOG_Y, type Dog } from '../game/dog';
 import { createDuck, type Duck } from '../game/duck';
-import { drawDog, drawDucks, drawForegroundGrass, drawScene3D } from '../game/render';
+import { drawDog, drawDucks, drawForegroundGrass, drawMascota, drawScene3D } from '../game/render';
+import type { DogSkinId } from '../game/skins';
 
 /**
  * Fondo vivo de la pantalla de bienvenida: reutiliza el escenario pixel-art
@@ -31,7 +32,20 @@ interface AveFondo {
   fase: number;
 }
 
-export function WelcomeLiveBackground() {
+interface WelcomeLiveBackgroundProps {
+  /** Skin cosmética efectiva del perro (Fase 4). */
+  dogSkin?: DogSkinId;
+  /** Ropa equipada del perro (Tienda, Fase 4). */
+  ropaPerro?: string | null;
+  /** Mascota compañera equipada (Tienda, Fase 4). */
+  mascota?: string | null;
+}
+
+export function WelcomeLiveBackground({
+  dogSkin = 'cobrizo',
+  ropaPerro = null,
+  mascota = null,
+}: WelcomeLiveBackgroundProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -157,7 +171,8 @@ export function WelcomeLiveBackground() {
       }
       dog.vx = olfateando || perroEsperando ? 0 : 0.045;
       dog.facing = 1;
-      drawDog(ctx, dog, nowPerro);
+      drawDog(ctx, dog, nowPerro, dogSkin, ropaPerro);
+      drawMascota(ctx, mascota, dog, nowPerro);
       drawForegroundGrass(ctx);
 
       raf = requestAnimationFrame(frame);
@@ -173,13 +188,15 @@ export function WelcomeLiveBackground() {
       }
       drawScene3D(ctx, inicio);
       drawDucks(ctx, aves.map((a) => a.duck), inicio);
-      drawDog(ctx, dog, inicio);
+      drawDog(ctx, dog, inicio, dogSkin, ropaPerro);
+      drawMascota(ctx, mascota, dog, inicio);
       drawForegroundGrass(ctx);
       const alRedimensionar = () => {
         ajustarTamano();
         drawScene3D(ctx, inicio);
         drawDucks(ctx, aves.map((a) => a.duck), inicio);
-        drawDog(ctx, dog, inicio);
+        drawDog(ctx, dog, inicio, dogSkin, ropaPerro);
+        drawMascota(ctx, mascota, dog, inicio);
         drawForegroundGrass(ctx);
       };
       window.addEventListener('resize', alRedimensionar);
@@ -193,7 +210,7 @@ export function WelcomeLiveBackground() {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', alRedimensionar);
     };
-  }, []);
+  }, [dogSkin, ropaPerro, mascota]);
 
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">

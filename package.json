@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build && node scripts/gen-sw.mjs",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test": "node --test --experimental-strip-types tests/pistolDetector.test.ts tests/settings.test.ts tests/world3d.test.ts tests/progression.test.ts tests/versus.test.ts tests/ranking.test.ts",
+    "test": "node --test --experimental-strip-types tests/pistolDetector.test.ts tests/settings.test.ts tests/world3d.test.ts tests/progression.test.ts tests/versus.test.ts tests/ranking.test.ts tests/catalogo.test.ts",
     "format": "prettier --write ."
   },
   "dependencies": {

@@ -22,17 +22,23 @@ import {
 } from './game/leaderboard';
 import { loadHighscore, saveHighscore, type Highscore } from './game/highscore';
 import {
+  comprarItem,
   comprarMira,
+  equiparItem,
+  esItemPropio,
   esMiraPropia,
   loadProgression,
   objetivosMetasDia,
   recordRun,
   registrarAvanceDia,
+  registrarPremioTop10,
   setRetoActivo,
   type AchievementId,
   type MetaDiaId,
   type ProgressionState,
+  type TipoEquipable,
 } from './game/achievements';
+import { obtenerItemTienda } from './game/catalogo';
 import {
   claveHoyLima,
   codigoSemilla,
@@ -47,6 +53,8 @@ import {
   guardarNombreRanking,
   obtenerJugadorId,
   obtenerNombreRanking,
+  obtenerRanking,
+  rankingConfigurado,
 } from './services/rankingApi';
 import {
   aplicarSnapshot,
@@ -182,6 +190,32 @@ export default function App() {
   const effectiveReticleSkin: ReticleSkinId = esMiraPropia(progression, settings.reticleSkin)
     ? settings.reticleSkin
     : 'clasica';
+  // Equipamiento de la tienda (Fase 4): saneado al cargar/guardar, así que
+  // solo puede apuntar a ítems ya comprados.
+  const ropaPerroEfectiva = progression.ropaPerro ?? null;
+  const efectoDisparoEfectivo = progression.efectoDisparo ?? 'clasico';
+  const mascotaEfectiva = progression.mascota ?? null;
+
+  // Fase 3b: al arrancar, reclamar el premio de top 10 de ayer (+30, una
+  // sola vez por día) si la posición propia quedó entre las 10 primeras.
+  useEffect(() => {
+    if (!rankingConfigurado) return;
+    const ayer = desplazarClave(claveHoyLima(), -1);
+    if ((loadProgression().top10Premiados ?? []).includes(ayer)) return;
+    let cancelado = false;
+    const dificultadAyer = varianteReto(semillaDeClave(ayer)).dificultad;
+    obtenerRanking(ayer, dificultadAyer, obtenerJugadorId()).then((respuesta) => {
+      if (cancelado || !respuesta || respuesta.posicionPropia == null) return;
+      if (respuesta.posicionPropia > 10) return;
+      const premio = registrarPremioTop10(ayer, respuesta.posicionPropia);
+      if (premio.premiado) {
+        setProgression(premio.state);
+      }
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, []);
   const [highlightEntryKey, setHighlightEntryKey] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>(() => {
     try {
@@ -589,8 +623,10 @@ export default function App() {
               puntuacion: actual.score,
               doradas: actual.goldenHits,
             });
+            // El estado guardado se refleja siempre (marcas del día al día,
+            // aunque en este tick no se estrenara ninguna meta).
+            setProgression(avance.state);
             if (avance.nuevasMetas.length > 0) {
-              setProgression(avance.state);
               const objetivos = objetivosMetasDia(actual.difficulty);
               const etiquetas: Record<MetaDiaId, string> = {
                 ronda: `Llegar a la ronda ${objetivos.ronda}`,
@@ -982,6 +1018,9 @@ export default function App() {
     }
     stop();
     dispatch({ type: 'RESET' });
+    // Refresca el progreso desde storage: las metas guardadas en vivo durante
+    // la partida deben verse al volver a la pantalla de inicio.
+    setProgression(loadProgression());
     setShowSettings(false);
     setIsPaused(false);
     setIsAutoPaused(false);
@@ -1074,6 +1113,31 @@ export default function App() {
     },
     [updateSettings],
   );
+  // Comprar cualquier ítem de la tienda (Fase 4): si es una mira, queda puesta.
+  const handleComprarItem = useCallback(
+    (id: string) => {
+      const resultado = comprarItem(id);
+      setProgression(resultado.state);
+      if (resultado.comprada && obtenerItemTienda(id)?.tipo === 'mira') {
+        updateSettings({ reticleSkin: id as ReticleSkinId });
+      }
+    },
+    [updateSettings],
+  );
+  // Equipar ropa/efecto/mascota comprados (Fase 4); la validación vive en equiparItem.
+  const handleEquiparItem = useCallback((tipo: TipoEquipable, id: string | null) => {
+    const resultado = equiparItem(tipo, id);
+    setProgression(resultado.state);
+  }, []);
+  // Equipar una mira ya propia desde la tienda (la selección vive en ajustes).
+  const handleEquiparMira = useCallback(
+    (id: ReticleSkinId) => {
+      if (esItemPropio(progression, id)) {
+        updateSettings({ reticleSkin: id });
+      }
+    },
+    [progression, updateSettings],
+  );
   const settingsPanel = showSettings ? (
     <SettingsPanel
       settings={settings}
@@ -1082,6 +1146,11 @@ export default function App() {
       monedas={progression.monedas ?? 0}
       mirasCompradas={progression.mirasCompradas ?? []}
       onBuyReticleSkin={handleBuyReticleSkin}
+      tiendaCompradas={progression.tiendaCompradas ?? []}
+      ropaPerro={ropaPerroEfectiva}
+      efectoDisparo={efectoDisparoEfectivo}
+      mascota={mascotaEfectiva}
+      onEquiparItem={handleEquiparItem}
       onRecalibrate={
         (phase === 'playing' || phase === 'practice') && !isPointerMode
           ? handleRecalibrate
@@ -1159,6 +1228,9 @@ export default function App() {
           practice={phase === 'practice'}
           reticleSkin={effectiveReticleSkin}
           dogSkin={effectiveDogSkin}
+          ropaPerro={ropaPerroEfectiva}
+          mascota={mascotaEfectiva}
+          efectoDisparo={efectoDisparoEfectivo}
           pointerMode={isPointerMode}
           onPointerShoot={handlePointerShoot}
           settingsOpen={showSettings}
@@ -1242,6 +1314,16 @@ export default function App() {
         onSetRetoActivo={handleSetRetoActivo}
         rankingNombre={rankingNombre}
         monedas={progression.monedas ?? 0}
+        movimientos={progression.movimientos ?? []}
+        tiendaCompradas={progression.tiendaCompradas ?? []}
+        ropaPerro={ropaPerroEfectiva}
+        efectoDisparo={efectoDisparoEfectivo}
+        mascota={mascotaEfectiva}
+        reticleSkin={effectiveReticleSkin}
+        dogSkin={effectiveDogSkin}
+        onComprarItem={handleComprarItem}
+        onEquiparItem={handleEquiparItem}
+        onEquiparMira={handleEquiparMira}
         onRankingNombreChange={(nombre) => setRankingNombre(guardarNombreRanking(nombre))}
         statsProgreso={progression.stats}
         controlMode={settings.controlMode}
