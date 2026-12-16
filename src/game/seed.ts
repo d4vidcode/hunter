@@ -37,9 +37,72 @@ export function hashTexto(texto: string): number {
   return hash >>> 0;
 }
 
-/** Semilla del reto diario: la misma para todos los jugadores en esa fecha local. */
+/** Zona horaria oficial del reto diario: el día cambia a medianoche aquí. */
+export const ZONA_HORARIA_RETO = 'America/Lima';
+
+/** Clave de fecha `YYYY-MM-DD` de un instante en America/Lima. */
+export function claveFechaLima(fecha: Date = new Date()): string {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ZONA_HORARIA_RETO,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(fecha);
+  const valor = (tipo: string) => partes.find((p) => p.type === tipo)?.value ?? '';
+  return `${valor('year')}-${valor('month')}-${valor('day')}`;
+}
+
+/** Clave del reto de hoy (día actual en America/Lima). */
+export function claveHoyLima(ahora: Date = new Date()): string {
+  return claveFechaLima(ahora);
+}
+
+/** Semilla de una clave de día concreta (`YYYY-MM-DD`). */
+export function semillaDeClave(clave: string): number {
+  return hashTexto(`hunter-diario-${clave}`);
+}
+
+/** Semilla del reto diario: la misma para todos los jugadores en el día
+ *  actual de America/Lima (cambia a medianoche de Lima, no del dispositivo). */
 export function semillaDelDia(fecha: Date = new Date()): number {
-  return hashTexto(`hunter-diario-${claveFecha(fecha)}`);
+  return semillaDeClave(claveFechaLima(fecha));
+}
+
+/** Fecha local al mediodía para mostrar una clave (etiquetas de fecha). */
+export function fechaDeClave(clave: string): Date {
+  const [y, m, d] = clave.split('-').map(Number);
+  return new Date(y, (m ?? 1) - 1, d ?? 1, 12, 0, 0, 0);
+}
+
+/** Desplaza una clave de día en N días (aritmética de calendario UTC). */
+export function desplazarClave(clave: string, dias: number): string {
+  const [y, m, d] = clave.split('-').map(Number);
+  const f = new Date(Date.UTC(y, (m ?? 1) - 1, (d ?? 1) + dias));
+  const mm = String(f.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(f.getUTCDate()).padStart(2, '0');
+  return `${f.getUTCFullYear()}-${mm}-${dd}`;
+}
+
+/** Instante en que abre el día de una clave: 00:00 en America/Lima (UTC-5 fijo). */
+export function medianocheLima(clave: string): Date {
+  const [y, m, d] = clave.split('-').map(Number);
+  return new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1, 5, 0, 0, 0));
+}
+
+/** Milisegundos hasta el próximo reto (la siguiente medianoche de Lima). */
+export function msHastaProximoReto(ahora: Date = new Date()): number {
+  const manana = desplazarClave(claveFechaLima(ahora), 1);
+  return Math.max(0, medianocheLima(manana).getTime() - ahora.getTime());
+}
+
+/**
+ * Variante de un reto con semilla: su dificultad sale del PRNG de la propia
+ * semilla, así cada día (y cada código compartido) tiene su propio reto
+ * —meta, balas, tiempo y doradas según la dificultad— y todos ven el mismo.
+ */
+export function varianteReto(seed: number): { dificultad: 'normal' | 'hard' } {
+  const { value } = siguienteAleatorio(normalizeSeed(seed));
+  return { dificultad: value < 0.5 ? 'normal' : 'hard' };
 }
 
 const PREFIJO_CODIGO = 'HUNT-';

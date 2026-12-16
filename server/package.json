@@ -1,0 +1,17 @@
+{
+  "name": "hunter-ranking-server",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Worker (Cloudflare) del ranking online del reto diario de Hunter.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create hunter-ranking",
+    "db:local": "wrangler d1 execute hunter-ranking --local --file=./schema.sql",
+    "db:remote": "wrangler d1 execute hunter-ranking --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

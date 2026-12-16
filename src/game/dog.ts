@@ -49,9 +49,16 @@ export const DOG_RETRIEVE_ACCEL = 7;
 /** Velocidad de salida trotando con el ave en la boca (u/s). */
 export const DOG_EXIT_SPEED = 0.42;
 
-/** Semiejes del hit-test del perro (generosos: apuntar al sprite basta). */
-export const DOG_HIT_HALF_WIDTH = 0.09;
-export const DOG_HIT_HALF_HEIGHT = 0.1;
+/** Semiejes del hit-test del perro (generosos: cubren todo el sprite dibujado,
+ *  cabeza incluida, no solo las patas). */
+export const DOG_HIT_HALF_WIDTH = 0.15;
+export const DOG_HIT_HALF_HEIGHT = 0.18;
+
+/** Desplazamiento del centro del hitbox desde la posición del perro: el sprite
+ *  se dibuja anclado por encima de `dog.y` (cuerpo completo sobre la hierba),
+ *  así que el centro útil está más arriba que los pies. */
+export const DOG_HIT_CENTER_DX = 0.02;
+export const DOG_HIT_CENTER_DY = -0.14;
 
 /** Crea un perro que entra por un lateral y cruza el suelo. */
 export function createDog(now: number, random: RandomFn = Math.random): Dog {
@@ -199,10 +206,12 @@ export function updateDog(
   return { ...dog, x, facing: dog.vx < 0 ? -1 : 1 };
 }
 
-/** Hit-test elíptico del perro contra un punto normalizado de pantalla. */
+/** Hit-test elíptico del perro contra un punto normalizado de pantalla.
+ *  La elipse se centra sobre el cuerpo dibujado (por encima de los pies),
+ *  no sobre `dog.y`. */
 export function dogContainsPoint(dog: Dog, px: number, py: number): boolean {
-  const dx = (px - dog.x) / DOG_HIT_HALF_WIDTH;
-  const dy = (py - dog.y) / DOG_HIT_HALF_HEIGHT;
+  const dx = (px - (dog.x + DOG_HIT_CENTER_DX)) / DOG_HIT_HALF_WIDTH;
+  const dy = (py - (dog.y + DOG_HIT_CENTER_DY)) / DOG_HIT_HALF_HEIGHT;
   return dx * dx + dy * dy <= 1;
 }
 

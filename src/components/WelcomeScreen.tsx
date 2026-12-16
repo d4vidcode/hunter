@@ -1,17 +1,53 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import type { Difficulty } from '../game/gameState';
 import type { Highscore } from '../game/highscore';
 import type { LeaderboardEntry } from '../game/leaderboard';
-import { ACHIEVEMENTS, type AchievementId } from '../game/achievements';
-import { decodificarSemilla } from '../game/seed';
+import {
+  ACHIEVEMENTS,
+  logrosDelDia,
+  progresoLogro,
+  rachaRetosHoy,
+  retoCompletoEn,
+  type AchievementId,
+  type LogroDiaObjetivo,
+  type MetaDiaId,
+  type ProgressionStats,
+  type RetoDiaProgreso,
+} from '../game/achievements';
+import {
+  claveHoyLima,
+  codigoSemilla,
+  decodificarSemilla,
+  desplazarClave,
+  fechaDeClave,
+  msHastaProximoReto,
+  semillaDeClave,
+  varianteReto,
+} from '../game/seed';
 import type { ControlMode } from '../settings';
-import { GestureDiagram } from './GestureDiagram';
+import { formatearTiempo, RANKING_NOMBRE_MAX } from '../game/ranking';
+import {
+  obtenerJugadorId,
+  obtenerRanking,
+  rankingConfigurado,
+  type RespuestaRanking,
+} from '../services/rankingApi';
+import { WelcomeLiveBackground } from './WelcomeLiveBackground';
 
 interface WelcomeScreenProps {
   onPlay: () => void;
   onPractice: () => void;
   onOpenSettings: () => void;
-  calibrationSummary?: string | null;
+  /** Abre el lobby versus 1vs1. */
+  onOpenVersus?: () => void;
   isRequesting: boolean;
   error: string | null;
   highscore: Highscore;
@@ -19,21 +55,67 @@ interface WelcomeScreenProps {
   onDifficultyChange: (difficulty: Difficulty) => void;
   leaderboard: LeaderboardEntry[];
   onDaily: () => void;
-  onSeedPlay: (seed: number) => void;
+  onSeedPlay: (seed: number, diaria?: boolean) => void;
   codigoDiario: string;
   logrosDesbloqueados: AchievementId[];
+  /** Claves de fecha de los retos diarios ya completados (para marcarlos ✅). */
+  retosCompletados?: string[];
+  /** Día seteado como reto activo (`YYYY-MM-DD`), de hoy o de una fecha anterior. */
+  retoActivoClave?: string | null;
+  /** Marcas por día en su reto (logros a cumplir del día seteado). */
+  retosProgreso?: Record<string, RetoDiaProgreso>;
+  /** Setea el día activo del reto (sin jugarlo); `null` vuelve al de hoy. */
+  onSetRetoActivo?: (clave: string | null) => void;
+  /** Nombre visible en el ranking online (Fase 2). */
+  rankingNombre?: string;
+  onRankingNombreChange?: (nombre: string) => void;
+  /** Saldo de monedas del reto diario (Fase 3). */
+  monedas?: number;
+  /** Estadísticas acumuladas (para las barras de progreso de los logros). */
+  statsProgreso?: ProgressionStats;
   controlMode: ControlMode;
   onControlModeChange: (mode: ControlMode) => void;
+  /** Música chiptune retro del menú activada. */
+  musicOn?: boolean;
+  onToggleMusic?: () => void;
 }
 
+type Beep = (freq?: number, duration?: number) => void;
+type Panel = 'ayuda' | 'top' | 'reto';
+
 /* ============================================================
-   Tokens
+   Tokens retro
+   Títulos: Silkscreen · Texto: Jersey 15
+   Sin esquinas redondeadas; bordes negros y sombras duras.
    ============================================================ */
-const FONT_PIXEL = { fontFamily: '"Press Start 2P", monospace' };
-const FONT_BODY = { fontFamily: '"VT323", monospace' };
+const FONTS_CSS =
+  "@import url('https://fonts.googleapis.com/css2?family=Jersey+15&family=Silkscreen:wght@400;700&display=swap');";
+
+const FONT_DISPLAY = { fontFamily: '"Silkscreen", monospace' };
+const FONT_BODY = { fontFamily: '"Jersey 15", monospace' };
 
 const FOCO =
-  'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/90 focus-visible:ring-offset-2 focus-visible:ring-offset-black';
+  'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#4DD6E8] focus-visible:ring-offset-2 focus-visible:ring-offset-black';
+
+const SUPERFICIE =
+  'border-4 border-black bg-[#14233F]/85 shadow-[inset_0_0_0_3px_#35507F,8px_8px_0_rgba(0,0,0,0.4)] backdrop-blur-md';
+
+/** Botón de cartucho: relieve que se hunde al pulsar. */
+const PULSABLE =
+  'border-4 border-black transition-[transform,box-shadow,filter] duration-75 hover:brightness-110 active:translate-y-1 active:shadow-none';
+
+const BOTON_SUAVE = `inline-flex cursor-pointer items-center justify-center gap-2 bg-[#233A63] px-5 py-3 text-xl text-white shadow-[0_4px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 ${PULSABLE} ${FOCO}`;
+
+/** Entrada escalonada por pasos, como un sprite. */
+const ANIMACIONES_CSS = `
+@media (prefers-reduced-motion: no-preference) {
+  .hunter-entrada > * { animation: hunter-entrar .3s steps(6) both; }
+  .hunter-entrada > :nth-child(2) { animation-delay: .07s; }
+  .hunter-entrada > :nth-child(3) { animation-delay: .14s; }
+  .hunter-entrada > :nth-child(4) { animation-delay: .21s; }
+}
+@keyframes hunter-entrar { from { opacity: 0; transform: translateY(14px); } }
+`;
 
 /* ============================================================
    Hook: beep retro
@@ -42,223 +124,105 @@ function useArcadeBeep() {
   const ctxRef = useRef<AudioContext | null>(null);
   const enabledRef = useRef(true);
 
-  const ensureCtx = useCallback(() => {
-    if (!ctxRef.current && typeof window !== 'undefined') {
+  const beep = useCallback<Beep>((freq = 660, duration = 0.06) => {
+    if (!enabledRef.current || typeof window === 'undefined') return;
+    if (!ctxRef.current) {
       const AC =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AC) ctxRef.current = new AC();
+      if (!AC) return;
+      ctxRef.current = new AC();
     }
-    return ctxRef.current;
+    const ctx = ctxRef.current;
+    if (ctx.state === 'suspended') void ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + duration);
   }, []);
 
-  const beep = useCallback(
-    (freq = 660, duration = 0.06) => {
-      if (!enabledRef.current) return;
-      const ctx = ensureCtx();
-      if (!ctx) return;
-      if (ctx.state === 'suspended') void ctx.resume();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      gain.gain.setValueAtTime(0.06, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + duration);
-    },
-    [ensureCtx],
-  );
-
-  const setEnabled = useCallback((v: boolean) => {
-    enabledRef.current = v;
+  const setEnabled = useCallback((value: boolean) => {
+    enabledRef.current = value;
   }, []);
 
   return { beep, setEnabled };
 }
 
 /* ============================================================
-   Primitivas CRT
+   Piezas de interfaz
    ============================================================ */
-
-function CrtFrame({ children }: { children: ReactNode }) {
+/** Selector segmentado con indicador que se desliza entre opciones. */
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  hint,
+  beep,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  hint: string;
+  beep: Beep;
+}) {
   return (
-    <div className="relative w-full">
-      <div className="relative mx-auto w-full max-w-6xl rounded-[28px] border-[10px] border-zinc-800 bg-zinc-900 p-2 shadow-[0_0_0_2px_#000,0_30px_60px_-15px_rgba(0,0,0,0.9),inset_0_0_0_2px_rgba(255,255,255,0.04)] sm:p-3">
-        {['top-2 left-2', 'top-2 right-2', 'bottom-2 left-2', 'bottom-2 right-2'].map((pos) => (
-          <span
-            key={pos}
-            aria-hidden="true"
-            className={`pointer-events-none absolute ${pos} h-2 w-2 rounded-full bg-zinc-700 shadow-inner`}
-          />
-        ))}
-        <div className="relative overflow-hidden rounded-2xl bg-black">
-          {children}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(120deg,rgba(255,255,255,0.06)_0%,transparent_30%,transparent_70%,rgba(255,255,255,0.03)_100%)]"
-          />
-        </div>
+    <div role="group" aria-label={label}>
+      <p className="mb-2 text-xl text-white [@media(max-height:760px)]:sr-only">{label}</p>
+      <div className="grid grid-cols-2 gap-1 border-4 border-black bg-[#0A1222] p-1">
+        {options.map((option) => {
+          const active = option.value === value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                beep(660);
+                onChange(option.value);
+              }}
+              className={`relative cursor-pointer whitespace-nowrap px-1 py-2.5 text-xl [@media(max-width:400px)]:text-lg transition-colors ${FOCO} ${
+                active
+                  ? 'bg-[#4DD6E8] text-[#14233F] shadow-[inset_0_-4px_0_rgba(0,0,0,0.25)]'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
       </div>
+      <p className="mt-2 text-lg text-white/70 [@media(max-height:760px)]:hidden">{hint}</p>
     </div>
   );
 }
 
-function Scanlines() {
-  return (
-    <>
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-20 opacity-[0.18] [background:repeating-linear-gradient(0deg,rgba(0,0,0,0.6)_0px,rgba(0,0,0,0.6)_1px,transparent_1px,transparent_3px)]"
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-20 h-24 animate-[scan_7s_linear_infinite] bg-[linear-gradient(180deg,transparent_0%,rgba(120,220,255,0.06)_50%,transparent_100%)]"
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-20 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(0,0,0,0.65)_100%)]"
-      />
-    </>
-  );
-}
-
-function Panel({
-  title,
-  icon,
-  children,
-  className = '',
-  ariaLabel,
-  glow = 'sky',
-  compact = false,
-}: {
-  title?: string;
-  icon?: string;
-  children: ReactNode;
-  className?: string;
-  ariaLabel?: string;
-  glow?: 'sky' | 'amber' | 'emerald' | 'rose';
-  compact?: boolean;
-}) {
-  const glowMap: Record<string, string> = {
-    sky: 'border-sky-400/40 shadow-[0_0_20px_-6px_rgba(56,189,248,0.6)]',
-    amber: 'border-amber-400/40 shadow-[0_0_20px_-6px_rgba(251,191,36,0.6)]',
-    emerald: 'border-emerald-400/40 shadow-[0_0_20px_-6px_rgba(52,211,153,0.6)]',
-    rose: 'border-rose-400/40 shadow-[0_0_20px_-6px_rgba(251,113,133,0.6)]',
-  };
-  const cornerColor =
-    glow === 'amber' ? '#fbbf24' : glow === 'emerald' ? '#34d399' : glow === 'rose' ? '#fb7185' : '#38bdf8';
-  return (
-    <section
-      aria-label={ariaLabel ?? title}
-      className={`relative rounded-xl border bg-black/60 backdrop-blur-sm ${compact ? 'p-3' : 'p-4 sm:p-5'} ${glowMap[glow]} ${className}`}
-    >
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 h-3 w-3 border-t-2 border-l-2 border-current opacity-60"
-        style={{ color: cornerColor }}
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute right-0 bottom-0 h-3 w-3 border-r-2 border-b-2 border-current opacity-60"
-        style={{ color: cornerColor }}
-      />
-      {title && (
-        <h2
-          style={FONT_PIXEL}
-          className={`${compact ? 'mb-2 text-[9px]' : 'mb-3 text-[10px] sm:text-xs'} flex items-center gap-2 tracking-widest text-amber-300 uppercase`}
-        >
-          {icon && <span aria-hidden="true">{icon}</span>}
-          {title}
-        </h2>
-      )}
-      {children}
-    </section>
-  );
-}
-
-function ArcadeButton({
+function ToolbarButton({
   children,
   onClick,
-  disabled,
-  variant = 'secondary',
-  size = 'md',
-  type = 'button',
-  ariaPressed,
-  className = '',
-  beep,
+  pressed,
+  label,
 }: {
   children: ReactNode;
-  onClick?: () => void;
-  disabled?: boolean;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
-  size?: 'sm' | 'md' | 'lg';
-  type?: 'button' | 'submit';
-  ariaPressed?: boolean;
-  className?: string;
-  beep?: (freq?: number, dur?: number) => void;
-}) {
-  const variants: Record<string, string> = {
-    primary:
-      'bg-amber-400 text-black border-black hover:bg-amber-300 shadow-[0_6px_0_#000,0_0_24px_-4px_rgba(251,191,36,0.8)] active:shadow-[0_2px_0_#000,0_0_24px_-4px_rgba(251,191,36,0.8)]',
-    secondary:
-      'bg-sky-900 text-sky-100 border-sky-400/60 hover:bg-sky-800 shadow-[0_5px_0_#000,0_0_18px_-6px_rgba(56,189,248,0.7)] active:shadow-[0_2px_0_#000,0_0_18px_-6px_rgba(56,189,248,0.7)]',
-    ghost:
-      'bg-zinc-900 text-zinc-100 border-zinc-500/60 hover:bg-zinc-800 shadow-[0_5px_0_#000] active:shadow-[0_2px_0_#000]',
-    danger:
-      'bg-rose-600 text-white border-black hover:bg-rose-500 shadow-[0_6px_0_#000,0_0_24px_-4px_rgba(244,63,94,0.8)] active:shadow-[0_2px_0_#000]',
-    success:
-      'bg-emerald-400 text-emerald-950 border-black hover:bg-emerald-300 shadow-[0_6px_0_#000,0_0_24px_-4px_rgba(52,211,153,0.8)] active:shadow-[0_2px_0_#000]',
-  };
-  const sizes: Record<string, string> = {
-    sm: 'px-3 py-1.5 text-sm',
-    md: 'px-5 py-2.5 text-base',
-    lg: 'px-8 py-4 text-lg sm:text-xl',
-  };
-  return (
-    <button
-      type={type}
-      onClick={(e) => {
-        beep?.();
-        onClick?.();
-        if (type === 'submit') e.stopPropagation();
-      }}
-      disabled={disabled}
-      aria-pressed={ariaPressed}
-      className={`inline-flex translate-y-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-2 font-bold tracking-wide transition-all duration-75 active:translate-y-[3px] disabled:cursor-wait disabled:opacity-60 ${variants[variant]} ${sizes[size]} ${FOCO} ${className}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function TogglePill({
-  active,
-  onClick,
-  children,
-  activeClass = 'bg-amber-400 text-black border-black shadow-[0_0_18px_-4px_rgba(251,191,36,0.9)]',
-  inactiveClass = 'bg-zinc-900 text-zinc-300 border-zinc-600 hover:bg-zinc-800',
-  beep,
-}: {
-  active: boolean;
   onClick: () => void;
-  children: ReactNode;
-  activeClass?: string;
-  inactiveClass?: string;
-  beep?: (freq?: number, dur?: number) => void;
+  pressed?: boolean;
+  label: string;
 }) {
   return (
     <button
       type="button"
-      aria-pressed={active}
-      onClick={() => {
-        beep?.(active ? 440 : 660);
-        onClick();
-      }}
-      style={FONT_PIXEL}
-      className={`cursor-pointer rounded-md border-2 px-4 py-2 text-[10px] tracking-wider transition-all duration-75 active:translate-y-[2px] sm:text-xs ${FOCO} ${
-        active ? activeClass : inactiveClass
+      onClick={onClick}
+      aria-pressed={pressed}
+      aria-label={label}
+      title={label}
+      className={`flex h-11 min-w-11 cursor-pointer items-center justify-center gap-2 px-3.5 text-xl transition hover:bg-white/10 ${FOCO} ${
+        pressed === false ? 'text-white/45' : 'text-white'
       }`}
     >
       {children}
@@ -267,37 +231,29 @@ function TogglePill({
 }
 
 /* ============================================================
-   Modal genérico reutilizable
+   Modal genérico
    ============================================================ */
-
-function ArcadeModal({
+function Modal({
   open,
   onClose,
   title,
   titleId,
-  icon,
-  footerLeft,
-  footerRight,
+  footer,
   children,
-  beep,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   titleId: string;
-  icon?: string;
-  footerLeft?: ReactNode;
-  footerRight?: ReactNode;
+  footer?: string;
   children: ReactNode;
-  beep?: (freq?: number, dur?: number) => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
-  const previouslyFocused = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    previouslyFocused.current = document.activeElement as HTMLElement | null;
+    const previous = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     closeBtnRef.current?.focus();
@@ -327,7 +283,7 @@ function ArcadeModal({
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
-      previouslyFocused.current?.focus?.();
+      previous?.focus?.();
     };
   }, [open, onClose]);
 
@@ -335,54 +291,40 @@ function ArcadeModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
+      className="hunter-entrada fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-6"
       role="presentation"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          beep?.(220, 0.08);
-          onClose();
-        }
+        if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div aria-hidden="true" className="absolute inset-0 bg-black/80 backdrop-blur-sm" />
-
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border-4 border-amber-400/70 bg-slate-950 shadow-[0_0_0_2px_#000,0_0_40px_-8px_rgba(251,191,36,0.8)]"
+        className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden border-4 border-black bg-[#14233F] shadow-[inset_0_0_0_3px_#FACC15,10px_10px_0_rgba(0,0,0,0.6)]"
       >
-        <div className="flex items-center justify-between gap-3 border-b-2 border-amber-400/40 bg-black/60 px-4 py-3 sm:px-5">
+        <div className="flex items-center justify-between gap-3 border-b-4 border-black px-5 py-4">
           <h2
             id={titleId}
-            style={FONT_PIXEL}
-            className="flex items-center gap-2 text-xs tracking-widest text-amber-300 uppercase sm:text-sm"
+            style={FONT_DISPLAY}
+            className="text-xl font-bold leading-snug text-[#FACC15] sm:text-2xl"
           >
-            {icon && <span aria-hidden="true">{icon}</span>}
             {title}
           </h2>
           <button
             ref={closeBtnRef}
             type="button"
-            onClick={() => {
-              beep?.(220, 0.08);
-              onClose();
-            }}
+            onClick={onClose}
             aria-label="Cerrar"
-            className={`rounded-md border-2 border-zinc-600 bg-zinc-900 px-3 py-1 text-sm font-bold text-white transition hover:bg-zinc-800 active:translate-y-[2px] ${FOCO}`}
+            className={`h-10 w-10 cursor-pointer bg-[#F0506E] text-white shadow-[0_4px_0_#000] ${PULSABLE} ${FOCO}`}
           >
             ✕
           </button>
         </div>
-
-        <div className="overflow-y-auto px-3 py-3 sm:px-5 sm:py-4">{children}</div>
-
-        {(footerLeft || footerRight) && (
-          <div className="flex items-center justify-between gap-3 border-t-2 border-amber-400/40 bg-black/60 px-4 py-2 text-sm text-white/60 sm:px-5">
-            <span>{footerLeft}</span>
-            <span className="hidden sm:inline">{footerRight}</span>
-          </div>
+        <div className="overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
+        {footer && (
+          <div className="border-t-4 border-black px-5 py-3.5 text-lg text-white/65">{footer}</div>
         )}
       </div>
     </div>
@@ -390,208 +332,226 @@ function ArcadeModal({
 }
 
 /* ============================================================
-   Modal: Top 100 puntuaciones
+   Lista de puntuaciones (podio y Top 100)
    ============================================================ */
-
-function Top100Modal({
-  open,
-  onClose,
+function ScoreList({
   entries,
   highlightScore,
-  beep,
 }: {
-  open: boolean;
-  onClose: () => void;
   entries: LeaderboardEntry[];
   highlightScore?: number;
-  beep?: (freq?: number, dur?: number) => void;
 }) {
-  const top100 = useMemo(() => entries.slice(0, 100), [entries]);
   return (
-    <ArcadeModal
-      open={open}
-      onClose={onClose}
-      title="Top 100 puntuaciones"
-      titleId="top100-title"
-      icon="🏆"
-      beep={beep}
-      footerLeft={`Mostrando ${top100.length} de ${entries.length}`}
-      footerRight="Pulsa Esc para cerrar"
-    >
-      {top100.length === 0 ? (
-        <p className="py-10 text-center text-xl text-white/60">
-          Aún no hay puntuaciones registradas.
-        </p>
-      ) : (
-        <ol className="space-y-1.5 text-left text-lg sm:text-xl">
-          {top100.map((entry, i) => {
-            const isHighlight = highlightScore !== undefined && entry.score === highlightScore;
-            const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : null;
-            return (
-              <li
-                key={`${entry.date}-${entry.name}-${i}`}
-                className={`flex items-baseline justify-between gap-3 rounded-md px-3 py-1.5 ${
-                  isHighlight
-                    ? 'bg-amber-400/20 ring-1 ring-amber-300/60'
-                    : i < 3
-                      ? 'bg-white/10'
-                      : 'bg-white/5'
-                }`}
-              >
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="w-8 shrink-0 text-right text-sm tabular-nums text-white/50">
-                    {medal ?? `#${i + 1}`}
-                  </span>
-                  <span className="truncate font-bold text-white">{entry.name}</span>
-                </span>
-                <span className="shrink-0 text-amber-200 tabular-nums">
-                  {entry.score} PTS · R{entry.round}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </ArcadeModal>
+    <ol className="divide-y divide-white/[0.07]">
+      {entries.map((entry, i) => (
+        <li
+          key={`${entry.date}-${entry.name}-${i}`}
+          className={`flex items-center gap-3 px-2 py-3 text-xl ${
+            highlightScore === entry.score ? 'bg-[#FACC15]/15' : ''
+          }`}
+        >
+          <span
+            className={`w-10 shrink-0 text-3xl ${
+              ['text-[#FACC15]', 'text-[#4DD6E8]', 'text-[#F0506E]'][i] ?? 'text-white/55'
+            }`}
+          >
+            #{i + 1}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-white">{entry.name}</span>
+          <span className="text-lg text-white/55">Ronda {entry.round}</span>
+          <span
+            className="min-w-24 text-right text-lg font-bold text-[#FACC15]"
+            style={FONT_DISPLAY}
+          >
+            {entry.score}
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
 /* ============================================================
-   Modal: Logros
+   Modal de logros
    ============================================================ */
+/** Tarjeta de una meta del reto diario (mismo formato que los logros globales). */
+function TarjetaLogroDia({ obj }: { obj: LogroDiaObjetivo }) {
+  const iconoDia: Record<MetaDiaId, string> = {
+    ronda: '🏅',
+    cacerias: '🦆',
+    puntos: '⭐',
+  };
+  const faltan = Math.max(0, obj.objetivo - obj.actual);
+  const pct = Math.min(100, Math.round((obj.actual / obj.objetivo) * 100));
+  const fechaCumplida = obj.cumplidaEn
+    ? new Date(obj.cumplidaEn).toLocaleString('es-ES', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
+  return (
+    <li
+      className={`flex items-start gap-3 border-4 p-3 ${
+        obj.cumplido ? 'border-[#4DD6E8] bg-[#4DD6E8]/10' : 'border-black bg-black/30'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className="flex h-12 w-12 shrink-0 items-center justify-center bg-black/40 text-3xl"
+      >
+        {obj.cumplido ? iconoDia[obj.id] : '🔒'}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-xl text-white">{obj.label}</span>
+        <span className="block text-lg leading-snug text-white/70">
+          Meta del reto diario · 🪙 +10
+        </span>
+        {obj.cumplido ? (
+          <span className="text-base text-[#5FD068]">
+            Cumplido{fechaCumplida ? ` · ${fechaCumplida}` : ''}
+          </span>
+        ) : (
+          <span className="mt-1 block">
+            <span className="block h-2.5 w-full border border-black bg-black/50">
+              <span
+                className="block h-full bg-[#4DD6E8] transition-all"
+                style={{ width: `${pct}%` }}
+              />
+            </span>
+            <span className="mt-0.5 block text-base text-white/60">
+              {obj.actual}/{obj.objetivo}
+              {faltan > 0 ? ` · te faltan ${faltan}` : ''}
+            </span>
+          </span>
+        )}
+      </span>
+    </li>
+  );
+}
 
-function AchievementsModal({
-  open,
-  onClose,
+function AchievementsList({
   desbloqueados,
-  beep,
+  stats,
+  logrosDia,
 }: {
-  open: boolean;
-  onClose: () => void;
   desbloqueados: Set<AchievementId>;
-  beep?: (freq?: number, dur?: number) => void;
+  stats?: ProgressionStats;
+  /** Logros a cumplir del día seteado (cambian al setear otra fecha). */
+  logrosDia?: { etiqueta: string; objetivos: LogroDiaObjetivo[] } | null;
 }) {
   const [filter, setFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
-
-  const list = useMemo(() => {
-    if (filter === 'unlocked') return ACHIEVEMENTS.filter((a) => desbloqueados.has(a.id));
-    if (filter === 'locked') return ACHIEVEMENTS.filter((a) => !desbloqueados.has(a.id));
-    return ACHIEVEMENTS;
-  }, [filter, desbloqueados]);
-
   const total = ACHIEVEMENTS.length;
-  const unlockedCount = desbloqueados.size;
-  const pct = total > 0 ? Math.round((unlockedCount / total) * 100) : 0;
+  const unlocked = desbloqueados.size;
+
+  const list = ACHIEVEMENTS.filter((a) => {
+    if (filter === 'all') return true;
+    return desbloqueados.has(a.id) === (filter === 'unlocked');
+  });
+
+  const filtros = [
+    { id: 'all', label: `Todos (${total})` },
+    { id: 'unlocked', label: `Desbloqueados (${unlocked})` },
+    { id: 'locked', label: `Bloqueados (${total - unlocked})` },
+  ] as const;
 
   return (
-    <ArcadeModal
-      open={open}
-      onClose={onClose}
-      title={`Logros · ${unlockedCount}/${total}`}
-      titleId="achievements-title"
-      icon="🏅"
-      beep={beep}
-      footerLeft={`${pct}% completado`}
-      footerRight="Pulsa Esc para cerrar"
-    >
-      {/* Barra de progreso */}
-      <div className="mb-4">
-        <div
-          className="h-3 w-full overflow-hidden rounded-full border border-white/15 bg-black/60"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={unlockedCount}
-          aria-label="Progreso de logros"
-        >
-          <div
-            className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-500"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Filtros */}
+    <>
+      {logrosDia ? (
+        <p className="mb-3 text-lg text-white/80">
+          🏅 Logros del día seteado · <span className="capitalize">{logrosDia.etiqueta}</span>{' '}
+          <span className="text-white/60">(los 3 logros de ese día; cambian al setear otra fecha)</span>
+        </p>
+      ) : (
+        <p className="mb-3 text-lg text-white/70">
+          Sin día seteado: abre «📅 Reto de hoy» → Calendario y setea un día (de hoy o anterior)
+          para ver aquí, como tarjetas de logro, los suyos a cumplir.
+        </p>
+      )}
       <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filtrar logros">
-        {[
-          { id: 'all' as const, label: `Todos (${total})` },
-          { id: 'unlocked' as const, label: `Desbloqueados (${unlockedCount})` },
-          { id: 'locked' as const, label: `Bloqueados (${total - unlockedCount})` },
-        ].map((f) => (
+        {filtros.map((f) => (
           <button
             key={f.id}
             type="button"
             aria-pressed={filter === f.id}
-            onClick={() => {
-              beep?.(filter === f.id ? 440 : 660);
-              setFilter(f.id);
-            }}
-            className={`cursor-pointer rounded-full border-2 px-3 py-1 text-sm font-bold transition ${
-              filter === f.id
-                ? 'border-amber-300 bg-amber-400/20 text-amber-200'
-                : 'border-zinc-600 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-            } ${FOCO}`}
+            onClick={() => setFilter(f.id)}
+            className={`cursor-pointer border-4 border-black px-4 py-2 text-lg ${FOCO} ${
+              filter === f.id ? 'bg-[#4DD6E8] text-[#14233F]' : 'bg-[#233A63] text-white'
+            }`}
           >
             {f.label}
           </button>
         ))}
       </div>
 
-      {/* Grid de logros */}
-      {list.length === 0 ? (
-        <p className="py-10 text-center text-xl text-white/60">
-          No hay logros en esta categoría.
-        </p>
+      {list.length === 0 && !logrosDia ? (
+        <p className="py-10 text-center text-xl text-white/60">No hay logros en esta categoría.</p>
       ) : (
-        <ul className="grid grid-cols-1 gap-2 text-left sm:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {logrosDia?.objetivos.map((obj) => (
+            <TarjetaLogroDia key={`dia-${obj.id}`} obj={obj} />
+          ))}
           {list.map((logro) => {
             const ok = desbloqueados.has(logro.id);
             return (
               <li
                 key={logro.id}
-                className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 transition ${
-                  ok
-                    ? 'border-amber-300/50 bg-amber-400/10 shadow-[0_0_16px_-6px_rgba(251,191,36,0.6)]'
-                    : 'border-white/10 bg-white/5 opacity-60'
+                className={`flex items-start gap-3 border-4 p-3 ${
+                  ok ? 'border-[#FACC15] bg-[#FACC15]/10' : 'border-black bg-black/30'
                 }`}
               >
                 <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-md border text-xl ${
-                    ok ? 'border-amber-300/60 bg-amber-400/20' : 'border-white/10 bg-black/40 grayscale'
-                  }`}
                   aria-hidden="true"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center bg-black/40 text-3xl"
                 >
                   {ok ? logro.icon : '🔒'}
                 </span>
                 <span className="min-w-0">
-                  <span className="block text-base font-bold text-white">{logro.name}</span>
-                  <span className="mt-0.5 block text-sm leading-snug text-white/70">
+                  <span className="block text-xl text-white">{logro.name}</span>
+                  <span className="block text-lg leading-snug text-white/70">
                     {logro.description}
                   </span>
-                  {ok && (
-                    <span className="mt-1 inline-block rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
-                      Desbloqueado
-                    </span>
-                  )}
+                  {ok && <span className="text-base text-[#5FD068]">Desbloqueado</span>}
+                  {!ok &&
+                    stats &&
+                    (() => {
+                      const p = progresoLogro(logro.id, stats);
+                      const faltan = Math.max(0, p.objetivo - p.actual);
+                      const pct = Math.min(100, Math.round((p.actual / p.objetivo) * 100));
+                      return (
+                        <span className="mt-1 block">
+                          <span className="block h-2.5 w-full border border-black bg-black/50">
+                            <span
+                              className="block h-full bg-[#FACC15] transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </span>
+                          <span className="mt-0.5 block text-base text-white/60">
+                            {p.actual}/{p.objetivo}
+                            {faltan > 0 ? ` · te faltan ${faltan}` : ''}
+                          </span>
+                        </span>
+                      );
+                    })()}
                 </span>
               </li>
             );
           })}
         </ul>
       )}
-    </ArcadeModal>
+    </>
   );
 }
 
 /* ============================================================
    Pantalla principal
    ============================================================ */
-
 export function WelcomeScreen({
   onPlay,
   onPractice,
   onOpenSettings,
-  calibrationSummary,
+  onOpenVersus,
   isRequesting,
   error,
   highscore,
@@ -602,420 +562,1000 @@ export function WelcomeScreen({
   onSeedPlay,
   codigoDiario,
   logrosDesbloqueados,
+  retosCompletados = [],
+  retoActivoClave = null,
+  retosProgreso = {},
+  onSetRetoActivo,
+  rankingNombre = '',
+  onRankingNombreChange,
+  monedas = 0,
+  statsProgreso,
   controlMode,
   onControlModeChange,
+  musicOn = false,
+  onToggleMusic,
 }: WelcomeScreenProps) {
-  const [codigoSemilla, setCodigoSemilla] = useState('');
+  const [codigoInput, setCodigoInput] = useState('');
   const [errorSemilla, setErrorSemilla] = useState<string | null>(null);
+  /** Reto diario elegido en la lista, aún sin confirmar: se muestra su ficha
+   *  (reto que se está seteando y lo que hay que cumplir) antes de jugarlo. */
+  const [retoPreview, setRetoPreview] = useState<{
+    fecha: Date;
+    clave: string;
+    codigo: string;
+    etiqueta: string;
+    esHoy: boolean;
+    dificultad: 'normal' | 'hard';
+    completado: boolean;
+  } | null>(null);
+  /** Detalle expandido del reto en la ficha («ℹ️ MÁS INFORMACIÓN»). */
+  const [infoRetoAbierta, setInfoRetoAbierta] = useState(false);
+  const abrirRetoPreview = (reto: NonNullable<typeof retoPreview>) => {
+    setRetoPreview(reto);
+    setInfoRetoAbierta(false);
+  };
   const [soundOn, setSoundOn] = useState(true);
-  const [topOpen, setTopOpen] = useState(false);
-  const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  /** Pestaña activa dentro del modal «Reto de hoy». */
+  const [retoTab, setRetoTab] = useState<'hoy' | 'ranking' | 'calendario' | 'logros'>('hoy');
+  /** Reloj para la cuenta atrás hasta el próximo reto (medianoche Lima). */
+  const [ahoraTick, setAhoraTick] = useState(() => new Date());
+  useEffect(() => {
+    if (panel !== 'reto') return;
+    setAhoraTick(new Date());
+    const id = setInterval(() => setAhoraTick(new Date()), 1000);
+    return () => clearInterval(id);
+  }, [panel]);
+  const abrirRetoHoy = () => {
+    setRetoTab('hoy');
+    setPanel('reto');
+  };
+  // Ranking online (Fase 2): se pide al abrir la pestaña; sin servidor
+  // configurado queda null y la pestaña muestra el ranking local.
+  const jugadorIdPropio = useMemo(() => obtenerJugadorId(), []);
+  const [rankingOnline, setRankingOnline] = useState<RespuestaRanking | null>(null);
+  const [rankingCargando, setRankingCargando] = useState(false);
+  const [rankingError, setRankingError] = useState<string | null>(null);
+  const [nombreRankingInput, setNombreRankingInput] = useState(rankingNombre);
+  useEffect(() => {
+    setNombreRankingInput(rankingNombre);
+  }, [rankingNombre]);
+  useEffect(() => {
+    if (panel !== 'reto' || retoTab !== 'ranking' || !rankingConfigurado) return;
+    const dia = claveHoyLima();
+    const dificultad = varianteReto(semillaDeClave(dia)).dificultad;
+    let cancelado = false;
+    setRankingCargando(true);
+    setRankingError(null);
+    obtenerRanking(dia, dificultad, jugadorIdPropio)
+      .then((respuesta) => {
+        if (cancelado) return;
+        if (respuesta) {
+          setRankingOnline(respuesta);
+        } else {
+          setRankingError('No se pudo cargar el ranking online.');
+        }
+      })
+      .finally(() => {
+        if (!cancelado) setRankingCargando(false);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [panel, retoTab, jugadorIdPropio]);
   const desbloqueados = useMemo(() => new Set(logrosDesbloqueados), [logrosDesbloqueados]);
   const { beep, setEnabled } = useArcadeBeep();
 
-  useEffect(() => {
-    setEnabled(soundOn);
-  }, [soundOn, setEnabled]);
+  // Estable para que el modal no robe el foco en cada render.
+  const closePanel = useCallback(() => {
+    setPanel(null);
+    setRetoPreview(null);
+    setInfoRetoAbierta(false);
+  }, []);
 
-  const handleSeedSubmit = (e: React.FormEvent) => {
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    setEnabled(next);
+    beep(880);
+  };
+
+  const handleSeedSubmit = (e: FormEvent) => {
     e.preventDefault();
-    beep(520, 0.05);
-    const semilla = decodificarSemilla(codigoSemilla);
+    const semilla = decodificarSemilla(codigoInput);
     if (semilla === null) {
-      setErrorSemilla('Código no válido: debe empezar por HUNT-…');
+      setErrorSemilla('Código no válido. Debe empezar por HUNT-');
       beep(180, 0.18);
       return;
     }
     setErrorSemilla(null);
+    beep(520);
+    closePanel();
     onSeedPlay(semilla);
   };
 
-  const top3 = leaderboard.slice(0, 3);
-  const totalLogros = ACHIEVEMENTS.length;
-  const unlockedLogros = desbloqueados.size;
+  const conClic = (accion: () => void) => () => {
+    beep();
+    accion();
+  };
+
+  const puntero = controlMode === 'puntero';
+  const record = highscore.puntuacion > 0 ? highscore.puntuacion : undefined;
+
+  /** Últimos 30 retos diarios en días de America/Lima (hoy primero). Se
+   *  recalcula en cada render para que el reto de hoy cambie a medianoche
+   *  de Lima; jugables desde el modal «Reto de hoy» → Calendario. */
+  const claveHoy = claveHoyLima();
+  const retosDiarios = Array.from({ length: 30 }, (_, i) => {
+    const clave = desplazarClave(claveHoy, -i);
+    const fecha = fechaDeClave(clave);
+    const semilla = semillaDeClave(clave);
+    return {
+      fecha,
+      clave,
+      semilla,
+      codigo: codigoSemilla(semilla),
+      dificultad: varianteReto(semilla).dificultad,
+      completado:
+        retoCompletoEn(clave, retosProgreso[clave] ?? null) || retosCompletados.includes(clave),
+      etiqueta: fecha.toLocaleDateString('es-ES', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+      }),
+      esHoy: i === 0,
+    };
+  });
+
+  /** Día seteado como reto activo (el «logro del día» se muestra sobre él). */
+  const retoActivo = retosDiarios.find((r) => r.clave === retoActivoClave) ?? null;
+  /** Logros a cumplir del día seteado: cambian al setear otra fecha. */
+  const retoActivoLogros: LogroDiaObjetivo[] | null = retoActivo
+    ? logrosDelDia(retoActivo.dificultad, retosProgreso[retoActivo.clave] ?? null)
+    : null;
+  /** Reto de hoy (Lima) y sus 3 metas, para la pestaña «Hoy». */
+  const retoHoy = retosDiarios[0];
+  const retosHoyLogros: LogroDiaObjetivo[] = retoHoy
+    ? logrosDelDia(retoHoy.dificultad, retosProgreso[retoHoy.clave] ?? null)
+    : [];
+  const rachaHoy = rachaRetosHoy(claveHoy, retosProgreso);
+  const msRestantes = msHastaProximoReto(ahoraTick);
+  const cuentaAtras = (() => {
+    const totalSegundos = Math.floor(msRestantes / 1000);
+    const h = String(Math.floor(totalSegundos / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSegundos % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSegundos % 60).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  })();
+
+  const accesos: { id: Panel; icono: string; titulo: string; dato: string }[] = [
+    { id: 'ayuda', icono: '🎮', titulo: 'Cómo jugar', dato: 'Gestos y reglas' },
+    {
+      id: 'top',
+      icono: '🏆',
+      titulo: 'Récords',
+      dato: record ? `${record} pts` : 'Sin récord',
+    },
+  ];
+
+  const pasos = [
+    {
+      titulo: 'Apunta',
+      texto: puntero ? 'Mueve el ratón o arrastra el dedo' : 'Haz pistola con índice y anular',
+    },
+    {
+      titulo: 'Dispara',
+      texto: puntero ? 'Haz clic o suelta el dedo' : 'Acerca el pulgar al índice',
+    },
+    { titulo: 'Sobrevive', texto: 'Tienes 3 vidas. Cumple la meta de cada ronda' },
+  ];
 
   return (
-    <main
-      style={FONT_BODY}
-      className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-x-hidden bg-black px-3 py-6 text-white select-none sm:px-6 sm:py-10"
-    >
-      {/* Fondo */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-[linear-gradient(180deg,#020617_0%,#0b1e3a_35%,#0e4a7a_65%,#0f7a3a_65%,#064e1f_100%)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 opacity-70 [background-image:radial-gradient(1px_1px_at_20%_15%,#fff_50%,transparent_51%),radial-gradient(1px_1px_at_80%_25%,#fff_50%,transparent_51%),radial-gradient(1px_1px_at_45%_10%,#fff_50%,transparent_51%),radial-gradient(1px_1px_at_65%_5%,#fff_50%,transparent_51%),radial-gradient(1px_1px_at_10%_35%,#fff_50%,transparent_51%),radial-gradient(1px_1px_at_90%_40%,#fff_50%,transparent_51%)]"
-      />
+    <>
+      <style>{FONTS_CSS + ANIMACIONES_CSS}</style>
+      <main
+        style={FONT_BODY}
+        className="relative flex min-h-dvh w-full select-none tracking-wide flex-col items-center overflow-x-hidden text-white"
+      >
+        <WelcomeLiveBackground />
+        {/* Velo para separar la interfaz del paisaje animado */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 bg-[repeating-linear-gradient(to_bottom,transparent_0_3px,rgba(0,0,0,0.14)_3px_4px)]"
+        />
 
-      <CrtFrame>
-        <div className="relative flex flex-col items-center px-4 py-8 sm:px-8 sm:py-10">
-          <Scanlines />
+        <div className="hunter-entrada relative z-10 flex min-h-dvh w-full max-w-6xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4 [@media(max-height:760px)]:!gap-2 [@media(max-height:760px)]:!py-2">
+          {/* ===== Barra superior ===== */}
+          <nav className="flex justify-end">
+            <div className={`${SUPERFICIE} flex gap-1 p-2`}>
+              <span
+                aria-label={`Saldo: ${monedas} monedas`}
+                title="Monedas del reto diario: +10 por meta, +20 extra por las 3. Gástalas en miras (Ajustes)"
+                className="flex items-center px-2 text-xl text-[#FACC15]"
+              >
+                🪙 {monedas}
+              </span>
+              <ToolbarButton
+                onClick={toggleSound}
+                pressed={soundOn}
+                label={soundOn ? 'Silenciar efectos' : 'Activar efectos'}
+              >
+                <span aria-hidden="true">{soundOn ? '🔊' : '🔇'}</span>
+                <span className="hidden sm:inline">Efectos</span>
+              </ToolbarButton>
+              {onToggleMusic && (
+                <ToolbarButton
+                  onClick={conClic(onToggleMusic)}
+                  pressed={musicOn}
+                  label={musicOn ? 'Detener música del menú' : 'Reproducir música del menú'}
+                >
+                  <span aria-hidden="true">🎵</span>
+                  <span className="hidden sm:inline">Música</span>
+                </ToolbarButton>
+              )}
+              <ToolbarButton onClick={conClic(onOpenSettings)} label="Ajustes">
+                <span aria-hidden="true">⚙️</span>
+                <span className="hidden sm:inline">Ajustes</span>
+              </ToolbarButton>
+            </div>
+          </nav>
 
-          {/* ===== MARQUESINA ===== */}
-          <div className="relative z-10 flex w-full flex-col items-center">
-            <p
-              style={FONT_PIXEL}
-              className="animate-[flicker_3s_ease-in-out_infinite] text-[10px] tracking-[0.3em] text-amber-300 uppercase sm:text-xs"
-            >
-              <span className="text-amber-500">★</span> CAZA DE AVES · AR{' '}
-              <span className="text-amber-500">★</span>
+          {/* ===== Centro: título y jugar ===== */}
+          <div className="flex flex-1 flex-col items-center justify-center text-center">
+            <p className="border-4 border-black bg-[#14233F]/90 px-4 py-1 text-xl text-[#FACC15] [@media(max-height:760px)]:hidden">
+              Caza de aves · AR
             </p>
-
             <h1
-              style={FONT_PIXEL}
-              className="mt-3 text-[clamp(2.5rem,10vw,5.5rem)] leading-none tracking-wider text-amber-300 [text-shadow:0_0_8px_rgba(251,191,36,0.8),0_0_24px_rgba(251,191,36,0.5),0_4px_0_#000]"
+              style={FONT_DISPLAY}
+              className="mt-3 text-[clamp(3rem,min(15vw,13dvh),6.5rem)] font-bold leading-none tracking-[-0.08em] text-[#FACC15] [text-shadow:0_6px_0_#92400E,0_11px_0_#000]"
             >
               HUNTER
             </h1>
-
-            <p className="mt-3 max-w-md text-center text-lg text-sky-200/90 sm:text-xl">
-              Arcade de puntería con cámara o ratón · 100% local en tu navegador
+            <p className="mt-4 text-2xl [text-shadow:2px_2px_0_#000] sm:text-4xl [@media(max-height:760px)]:mt-3 [@media(max-height:760px)]:text-xl">
+              Arcade de puntería con cámara o ratón
             </p>
-
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-sm">
-              <span className="rounded-full border border-emerald-400/50 bg-emerald-500/10 px-3 py-1 text-emerald-200">
-                🔒 100% local
-              </span>
-              {highscore.puntuacion > 0 && (
-                <span className="rounded-full border border-amber-400/50 bg-amber-500/10 px-3 py-1 text-amber-200">
-                  🏆 Récord {highscore.puntuacion} · R{highscore.ronda}
-                </span>
-              )}
-              {calibrationSummary && (
-                <span className="rounded-full border border-sky-400/50 bg-sky-500/10 px-3 py-1 text-sky-200">
-                  {calibrationSummary}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* ===== CTA PRINCIPAL ===== */}
-          <div className="relative z-10 mt-6 flex w-full flex-col items-center gap-3">
-            <ArcadeButton
-              onClick={onPlay}
-              disabled={isRequesting}
-              variant="primary"
-              size="lg"
-              beep={beep}
-              className="w-full max-w-xs sm:w-auto"
-            >
-              {isRequesting ? '⏳ CARGANDO…' : error ? '↻ REINTENTAR' : '▶ JUGAR'}
-            </ArcadeButton>
-
-            <div className="flex flex-wrap justify-center gap-2">
-              <ArcadeButton onClick={onDaily} disabled={isRequesting} variant="success" size="sm" beep={beep}>
-                📅 Reto diario
-              </ArcadeButton>
-              <ArcadeButton onClick={onPractice} disabled={isRequesting} variant="secondary" size="sm" beep={beep}>
-                🎯 Práctica
-              </ArcadeButton>
-              <ArcadeButton onClick={onOpenSettings} variant="ghost" size="sm" beep={beep}>
-                ⚙ Ajustes
-              </ArcadeButton>
+            <div className="mt-4 flex w-full max-w-sm flex-col gap-3 sm:max-w-xl sm:flex-row sm:flex-wrap sm:justify-center">
               <button
+                id="btn-play"
                 type="button"
-                onClick={() => {
-                  setSoundOn((s) => !s);
-                  beep(soundOn ? 220 : 880);
-                }}
-                aria-pressed={soundOn}
-                className={`inline-flex cursor-pointer items-center justify-center rounded-lg border-2 border-zinc-500/60 bg-zinc-900 px-3 py-1.5 text-sm font-bold text-zinc-100 shadow-[0_5px_0_#000] transition-all duration-75 hover:bg-zinc-800 active:translate-y-[3px] active:shadow-[0_2px_0_#000] ${FOCO}`}
+                onClick={conClic(onPlay)}
+                disabled={isRequesting}
+                style={FONT_DISPLAY}
+                className={`shrink-0 cursor-pointer bg-[#FACC15] py-5 font-bold whitespace-nowrap text-[#0F172A] [@media(max-height:760px)]:py-3 shadow-[inset_0_-6px_0_#CA8A04,0_6px_0_#000] disabled:cursor-wait disabled:opacity-60 sm:min-w-64 ${error || isRequesting ? 'px-8 text-2xl sm:text-3xl' : 'px-12 text-3xl sm:text-4xl'} ${PULSABLE} ${FOCO}`}
               >
-                {soundOn ? '🔊 Sonido' : '🔇 Silencio'}
+                {isRequesting ? 'CARGANDO…' : error ? 'REINTENTAR' : '▶ JUGAR'}
               </button>
-            </div>
-          </div>
-
-          {/* ===== GRID PRINCIPAL ===== */}
-          <div className="relative z-10 mt-8 grid w-full grid-cols-1 gap-4 lg:grid-cols-5 lg:gap-5">
-            {/* Columna izquierda */}
-            <div className="flex flex-col gap-4 lg:col-span-3 lg:gap-5">
-              <Panel title="Cómo jugar" icon="🎮" glow="sky">
-                <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
-                  <div className="shrink-0 rounded-lg border border-white/15 bg-black/60 p-2">
-                    <GestureDiagram />
-                  </div>
-
-                  <div className="flex w-full flex-col gap-3">
-                    <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      {[
-                        {
-                          n: '1',
-                          t: 'APUNTA',
-                          d:
-                            controlMode === 'puntero'
-                              ? 'Mueve el ratón o arrastra el dedo'
-                              : 'Haz pistola con índice y anular',
-                        },
-                        {
-                          n: '2',
-                          t: 'DISPARA',
-                          d:
-                            controlMode === 'puntero'
-                              ? 'Clic o suelta el dedo'
-                              : 'Acerca el pulgar al índice',
-                        },
-                        {
-                          n: '3',
-                          t: '3 VIDAS',
-                          d: 'Cumple la meta de cada ronda',
-                        },
-                      ].map((step) => (
-                        <li
-                          key={step.n}
-                          className="rounded-lg border border-sky-400/30 bg-sky-950/40 p-3 text-center"
-                        >
-                          <span
-                            style={FONT_PIXEL}
-                            className="block text-[9px] tracking-wider text-amber-300"
-                          >
-                            {step.n}. {step.t}
-                          </span>
-                          <span className="mt-1.5 block text-xl leading-tight text-white">
-                            {step.d}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-
-                    <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 rounded-lg border border-amber-400/40 bg-black/70 px-4 py-2 text-xl sm:justify-between">
-                      <span className="font-bold text-emerald-400">✔ PATOS Y PALOMAS (+PTS)</span>
-                      <span className="font-bold text-rose-400">✖ PROTEGIDAS (−200 PTS)</span>
-                    </div>
-
-                    <p className="text-center text-lg leading-snug text-sky-100/80 sm:text-left">
-                      🔥 Encadena aciertos para bonus de racha · 🌬️ El viento empuja a las aves ·
-                      🪶 Cuidado con bandadas y aves evasivas
-                    </p>
-                  </div>
-                </div>
-              </Panel>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:gap-5">
-                <Panel title="Modo de control" icon="🎯" ariaLabel="Modo de control" glow="amber">
-                  <div role="group" aria-label="Modo de control" className="flex flex-col gap-3">
-                    <div className="flex flex-wrap justify-center gap-2">
-                      <TogglePill
-                        active={controlMode === 'camara'}
-                        onClick={() => onControlModeChange('camara')}
-                        beep={beep}
-                      >
-                        📷 CÁMARA
-                      </TogglePill>
-                      <TogglePill
-                        active={controlMode === 'puntero'}
-                        onClick={() => onControlModeChange('puntero')}
-                        beep={beep}
-                      >
-                        🖱️ RATÓN/TÁCTIL
-                      </TogglePill>
-                    </div>
-                    <p className="text-center text-lg leading-snug text-amber-200/90">
-                      {controlMode === 'puntero'
-                        ? 'Sin cámara · apunta y dispara con clic o dedo'
-                        : 'Mano-pistola con webcam · procesado local'}
-                    </p>
-                  </div>
-                </Panel>
-
-                <Panel title="Dificultad" icon="⚡" ariaLabel="Dificultad del juego" glow="rose">
-                  <div role="group" aria-label="Dificultad del juego" className="flex flex-col gap-3">
-                    <div className="flex flex-wrap justify-center gap-2">
-                      <TogglePill
-                        active={difficulty === 'normal'}
-                        onClick={() => onDifficultyChange('normal')}
-                        beep={beep}
-                      >
-                        🦆 NORMAL
-                      </TogglePill>
-                      <TogglePill
-                        active={difficulty === 'hard'}
-                        onClick={() => onDifficultyChange('hard')}
-                        activeClass="bg-rose-500 text-white border-black shadow-[0_0_18px_-4px_rgba(244,63,94,0.9)]"
-                        beep={beep}
-                      >
-                        🔥 DIFÍCIL
-                      </TogglePill>
-                    </div>
-                    <p className="text-center text-lg leading-snug text-amber-200/90">
-                      {difficulty === 'hard'
-                        ? 'Meta 60% · 2 balas · 28s · doradas ×5'
-                        : 'Meta 50% · 4 balas · 35s · ritmo suave'}
-                    </p>
-                  </div>
-                </Panel>
+              <div className="flex gap-3">
+                {onOpenVersus && (
+                  <button
+                    type="button"
+                    onClick={conClic(onOpenVersus)}
+                    style={FONT_DISPLAY}
+                    className={`cursor-pointer flex-1 bg-[#9810FA] px-12 py-5 text-3xl font-bold text-white sm:text-4xl shadow-[inset_0_-6px_0_#6D28D9,0_6px_0_#000] ${PULSABLE} ${FOCO}`}
+                  >
+                    ⚔️ 1VS1
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={conClic(onPractice)}
+                  disabled={isRequesting}
+                  style={FONT_DISPLAY}
+                  className={`cursor-pointer flex-1 bg-[#233A63] px-12 py-5 text-3xl font-bold text-white shadow-[inset_0_-6px_0_#16294A,0_6px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 sm:text-4xl ${PULSABLE} ${FOCO}`}
+                >
+                  🎯 Práctica
+                </button>
               </div>
             </div>
-
-            {/* Columna derecha */}
-            <div className="flex flex-col gap-4 lg:col-span-2 lg:gap-5">
-              {/* TOP 3 */}
-              <Panel title="Top puntuaciones" icon="🏆" ariaLabel="Mejores puntuaciones" glow="amber">
-                {top3.length > 0 ? (
-                  <ol className="space-y-1.5 text-left text-xl">
-                    {top3.map((entry, i) => (
-                      <li
-                        key={`${entry.date}-${i}`}
-                        className="flex items-baseline justify-between gap-3 rounded-md bg-white/5 px-2 py-1"
-                      >
-                        <span className="truncate font-bold text-white">
-                          {['🥇', '🥈', '🥉'][i]} {entry.name}
-                        </span>
-                        <span className="shrink-0 text-amber-200 tabular-nums">
-                          {entry.score} · R{entry.round}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                ) : highscore.puntuacion > 0 ? (
-                  <p className="text-center text-xl font-bold text-amber-200">
-                    🏆 Récord: {highscore.puntuacion} PTS · Ronda {highscore.ronda}
-                  </p>
-                ) : (
-                  <p className="text-center text-lg text-white/60">
-                    Aún no hay puntuaciones. ¡Sé el primero!
-                  </p>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    beep?.(720, 0.06);
-                    setTopOpen(true);
-                  }}
-                  disabled={leaderboard.length === 0}
-                  className={`mt-3 w-full cursor-pointer rounded-lg border-2 border-amber-400/60 bg-amber-400/10 px-3 py-1.5 text-sm font-bold text-amber-200 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-40 ${FOCO}`}
-                >
-                  Ver Top 100 ({Math.min(leaderboard.length, 100)}) →
-                </button>
-              </Panel>
-
-              {/* Reto diario */}
-              <Panel title="Reto diario y semillas" icon="📅" glow="emerald">
-                <p className="text-lg leading-snug text-white/85">
-                  Hoy toca{' '}
-                  <code className="rounded bg-amber-400/15 px-1.5 py-0.5 font-bold text-amber-200">
-                    {codigoDiario}
-                  </code>
-                  : las mismas aves para todo el mundo.
-                </p>
-
-                <form className="mt-3 space-y-2" onSubmit={handleSeedSubmit}>
-                  <label
-                    htmlFor="codigo-semilla"
-                    className="block text-sm font-bold text-white/85"
-                  >
-                    ¿Te han pasado un código?
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="codigo-semilla"
-                      type="text"
-                      value={codigoSemilla}
-                      onChange={(e) => setCodigoSemilla(e.target.value)}
-                      placeholder="HUNT-……"
-                      autoComplete="off"
-                      aria-invalid={errorSemilla ? true : undefined}
-                      aria-describedby={errorSemilla ? 'error-semilla' : undefined}
-                      className={`min-w-0 flex-1 rounded-lg bg-black/60 px-3 py-2 text-lg text-white uppercase ring-1 ring-white/25 placeholder:text-white/35 focus:ring-2 focus:ring-amber-300 ${FOCO}`}
-                    />
-                    <ArcadeButton type="submit" disabled={isRequesting} variant="ghost" size="sm" beep={beep}>
-                      Jugar
-                    </ArcadeButton>
-                  </div>
-                  {errorSemilla && (
-                    <p
-                      id="error-semilla"
-                      role="alert"
-                      aria-live="polite"
-                      className="text-sm font-bold text-rose-300"
-                    >
-                      {errorSemilla}
-                    </p>
-                  )}
-                </form>
-              </Panel>
-
-              {/* Logros compactos con botón a modal */}
-              <Panel
-                title={`Logros · ${unlockedLogros}/${totalLogros}`}
-                icon="🏅"
-                ariaLabel="Logros"
-                glow="amber"
-              >
-                <ul className="flex flex-wrap gap-1.5">
-                  {ACHIEVEMENTS.map((logro) => {
-                    const ok = desbloqueados.has(logro.id);
-                    return (
-                      <li key={logro.id}>
-                        <span
-                          title={`${logro.name} — ${logro.description}`}
-                          aria-label={`${logro.name}: ${logro.description}${ok ? ' (desbloqueado)' : ' (bloqueado)'}`}
-                          className={`flex h-9 w-9 items-center justify-center rounded-md border text-lg transition ${
-                            ok
-                              ? 'border-amber-300/60 bg-amber-400/20 shadow-[0_0_10px_-2px_rgba(251,191,36,0.7)]'
-                              : 'border-white/10 bg-white/5 opacity-50 grayscale'
-                          }`}
-                        >
-                          <span aria-hidden="true">{ok ? logro.icon : '🔒'}</span>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    beep?.(720, 0.06);
-                    setAchievementsOpen(true);
-                  }}
-                  className={`mt-3 w-full cursor-pointer rounded-lg border-2 border-amber-400/60 bg-amber-400/10 px-3 py-1.5 text-sm font-bold text-amber-200 transition hover:bg-amber-400/20 ${FOCO}`}
-                >
-                  Ver logros ({unlockedLogros}/{totalLogros}) →
-                </button>
-              </Panel>
-            </div>
-          </div>
-
-          {/* ===== FOOTER ===== */}
-          <footer className="relative z-10 mt-6 w-full text-center">
-            {error && controlMode === 'camara' ? (
-              <p
-                role="alert"
-                aria-live="assertive"
-                className="mx-auto max-w-md rounded-lg border border-rose-300/50 bg-rose-600/90 px-4 py-2 text-lg font-bold shadow-[0_4px_0_#000]"
-              >
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={conClic(abrirRetoHoy)}
+              style={FONT_DISPLAY}
+              className={`mt-3 w-full max-w-sm shrink-0 cursor-pointer border-4 border-black bg-[#14233F]/95 px-4 py-4 text-xl leading-tight font-bold break-words text-white shadow-[inset_0_-6px_0_#0B1526,0_6px_0_#000] sm:max-w-xl sm:px-6 sm:text-3xl [@media(max-height:760px)]:py-2.5 ${PULSABLE} ${FOCO}`}
+            >
+              📅 RETO DE HOY{' '}
+              <span style={FONT_DISPLAY} className="whitespace-nowrap text-[#5FD068]">
+                {codigoDiario}
+              </span>
+              <span className="block pt-0.5 text-base font-normal tracking-wide text-white/70 sm:text-lg">
+                3 metas diarias · ranking · calendario · logros
+              </span>
+            </button>
+            {error && (
+              <p role="alert" className="mt-3 bg-black/80 px-3 py-1.5 text-xl text-[#FF8FA3]">
                 {error}
               </p>
+            )}
+          </div>
+
+          {/* ===== Ajustes de la partida ===== */}
+          <div
+            className={`${SUPERFICIE} mx-auto grid w-full max-w-3xl gap-3 p-3 sm:gap-5 sm:p-5 md:grid-cols-2`}
+          >
+            <Segmented<ControlMode>
+              label="Control"
+              value={controlMode}
+              options={[
+                { value: 'camara', label: '📷 Cámara' },
+                { value: 'puntero', label: '🖱️ Ratón o táctil' },
+              ]}
+              onChange={onControlModeChange}
+              hint={puntero ? 'No usa la cámara' : 'Tu webcam se procesa solo en este equipo'}
+              beep={beep}
+            />
+            <Segmented<Difficulty>
+              label="Dificultad"
+              value={difficulty}
+              options={[
+                { value: 'normal', label: 'Normal' },
+                { value: 'hard', label: 'Difícil' },
+              ]}
+              onChange={onDifficultyChange}
+              hint={
+                difficulty === 'hard'
+                  ? 'Meta 60%, 2 balas, 28 s, doradas ×5'
+                  : 'Meta 50%, 4 balas, 35 s, ritmo suave'
+              }
+              beep={beep}
+            />
+          </div>
+
+          {/* ===== Accesos a los paneles ===== */}
+          <div className="mx-auto grid w-full max-w-3xl grid-cols-2 gap-2 sm:gap-3">
+            {accesos.map((acceso) => (
+              <button
+                key={acceso.id}
+                type="button"
+                aria-haspopup="dialog"
+                onClick={conClic(() => setPanel(acceso.id))}
+                className={`${BOTON_SUAVE} min-w-0 flex-col !gap-0.5 !px-1 !py-2 [@media(max-height:760px)]:!py-1`}
+              >
+                <span aria-hidden="true" className="text-3xl">
+                  {acceso.icono}
+                </span>
+                <span className="text-lg leading-tight sm:text-2xl">{acceso.titulo}</span>
+                <span className="hidden text-lg text-white/60 sm:block">{acceso.dato}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* ===== Modales ===== */}
+        <Modal
+          open={panel === 'ayuda'}
+          onClose={closePanel}
+          title="Cómo jugar"
+          titleId="ayuda-title"
+        >
+          <img
+            src="/images/gesture.jpeg"
+            alt="Gesto de pistola con la mano para apuntar y disparar"
+            className="mx-auto w-full max-w-xs border-4 border-black"
+          />
+          <ol className="mt-5 space-y-4">
+            {pasos.map((paso, i) => (
+              <li key={paso.titulo} className="flex items-start gap-3">
+                <span
+                  style={FONT_DISPLAY}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center border-4 border-black bg-[#22D3EE] text-xl font-bold text-[#083344]"
+                >
+                  {i + 1}
+                </span>
+                <span>
+                  <span style={FONT_DISPLAY} className="block text-base text-[#FACC15]">
+                    {paso.titulo}
+                  </span>
+                  <span className="mt-1 block text-2xl leading-snug text-white/85">
+                    {paso.texto}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-5 grid gap-3 text-2xl">
+            <span className="border-4 border-black bg-[#5FD068] px-3 py-2 text-[#0B2410]">
+              ✅ Patos y palomas suman puntos
+            </span>
+            <span className="border-4 border-black bg-[#F0506E] px-3 py-2 text-[#2B0610]">
+              ❌ Aves protegidas restan 200
+            </span>
+          </div>
+          <ul className="space-y-2 pt-5 text-xl leading-snug text-white/75">
+            <li>🔥 Encadena aciertos para bonus de racha</li>
+            <li>💨 El viento empuja a las aves</li>
+            <li>🕊️ Cuidado con bandadas y aves evasivas</li>
+          </ul>
+        </Modal>
+        <Modal
+          open={panel === 'top'}
+          onClose={closePanel}
+          title="Top 100"
+          titleId="top100-title"
+          footer={`Mostrando ${Math.min(leaderboard.length, 100)} de ${leaderboard.length}`}
+        >
+          {leaderboard.length > 0 ? (
+            <ScoreList entries={leaderboard.slice(0, 100)} highlightScore={record} />
+          ) : (
+            <p className="py-8 text-center text-2xl text-white/70">
+              {record
+                ? `Tu récord: ${record} puntos, ronda ${highscore.ronda}`
+                : 'Aún no hay puntuaciones. Juega una partida para estrenar la tabla.'}
+            </p>
+          )}
+        </Modal>
+        <Modal
+          open={panel === 'reto'}
+          onClose={closePanel}
+          title="Reto de hoy"
+          titleId="reto-title"
+          footer="Las mismas aves para todos · el día cambia a medianoche (Lima)"
+        >
+          <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Secciones del reto de hoy">
+            {(
+              [
+                ['hoy', '📅 Hoy'],
+                ['ranking', '🏆 Ranking'],
+                ['calendario', '🗓️ Calendario'],
+                ['logros', '🏅 Logros'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={retoTab === id}
+                onClick={conClic(() => setRetoTab(id))}
+                style={FONT_DISPLAY}
+                className={`cursor-pointer border-4 border-black px-3 py-2 text-base ${FOCO} ${
+                  retoTab === id ? 'bg-[#4DD6E8] text-[#14233F]' : 'bg-[#233A63] text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {retoTab === 'hoy' && retoHoy && (
+            <section aria-label="Reto de hoy">
+              <p className="mb-1 text-center text-lg text-white/80">
+                Reto de hoy · <span className="capitalize">{retoHoy.etiqueta}</span> ·{' '}
+                {retoHoy.dificultad === 'hard' ? '🔥 difícil' : 'normal'}
+              </p>
+              <p className="mb-3 border-4 border-black bg-[#0A1222] py-4 text-center">
+                <code style={FONT_DISPLAY} className="select-all text-2xl font-bold text-[#5FD068]">
+                  {retoHoy.codigo}
+                </code>
+              </p>
+              <ul className="mb-3 grid grid-cols-1 gap-2">
+                {retosHoyLogros.map((obj) => (
+                  <TarjetaLogroDia key={obj.id} obj={obj} />
+                ))}
+              </ul>
+              <p className="mb-3 text-center text-lg leading-snug text-white/80">
+                🔥 Racha: {rachaHoy} {rachaHoy === 1 ? 'día' : 'días'} seguidos · ⏳ Próximo reto en{' '}
+                <span style={FONT_DISPLAY} className="text-[#FACC15]">
+                  {cuentaAtras}
+                </span>{' '}
+                (medianoche Lima)
+                <br />
+                🪙 +10 por meta · +20 extra por las 3 (total +50)
+              </p>
+              <button
+                type="button"
+                disabled={isRequesting}
+                onClick={conClic(() => {
+                  onSetRetoActivo?.(retoHoy.clave);
+                  closePanel();
+                  onDaily();
+                })}
+                className={`${BOTON_SUAVE} w-full !bg-[#22D3EE] !text-[#083344]`}
+              >
+                ▶ JUGAR RETO DE HOY
+              </button>
+              <p className="mt-2 text-center text-base text-white/60">
+                Las metas se guardan al cumplirse (con su fecha y hora), también si cierras la
+                partida a mitad.
+              </p>
+            </section>
+          )}
+          {retoTab === 'ranking' && (
+            <section aria-label="Ranking del reto de hoy">
+              <p className="mb-3 text-lg leading-snug text-white/80">
+                🏆 Top 10 del reto de hoy por menor tiempo completando las 3 metas
+                {retoHoy ? ` (${retoHoy.dificultad === 'hard' ? '🔥 difícil' : 'normal'})` : ''}.
+                El tiempo es de juego activo (las pausas no cuentan) y se envía al terminar la
+                partida o al salir con las metas ya cumplidas.
+              </p>
+              {!rankingConfigurado ? (
+                <>
+                  <p className="mb-3 border-4 border-black bg-[#0A1222] px-3 py-2.5 text-lg leading-snug text-white/85">
+                    Ranking online sin configurar: falta desplegar el servidor (Fase 2, ver{' '}
+                    <code style={FONT_DISPLAY} className="text-base text-[#4DD6E8]">
+                      server/README.md
+                    </code>
+                    ). Mientras tanto, tu ranking local:
+                  </p>
+                  {leaderboard.length > 0 ? (
+                    <ScoreList entries={leaderboard.slice(0, 100)} highlightScore={record} />
+                  ) : (
+                    <p className="py-6 text-center text-xl text-white/60">
+                      Sin récords aún. Juega una partida y guarda tu nombre.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <form
+                    className="mb-4 flex gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      beep(520);
+                      onRankingNombreChange?.(nombreRankingInput.trim() || 'Jugador');
+                    }}
+                  >
+                    <label htmlFor="nombre-ranking" className="sr-only">
+                      Tu nombre en el ranking
+                    </label>
+                    <input
+                      id="nombre-ranking"
+                      type="text"
+                      value={nombreRankingInput}
+                      onChange={(e) =>
+                        setNombreRankingInput(e.target.value.slice(0, RANKING_NOMBRE_MAX))
+                      }
+                      placeholder="Tu nombre (máx. 12)"
+                      maxLength={RANKING_NOMBRE_MAX}
+                      autoComplete="nickname"
+                      className={`min-w-0 flex-1 border-4 border-black bg-[#0A1222] px-3.5 py-2.5 text-xl text-white placeholder:text-white/35 ${FOCO}`}
+                    />
+                    <button type="submit" className={BOTON_SUAVE}>
+                      Guardar
+                    </button>
+                  </form>
+                  {rankingCargando && (
+                    <p className="py-6 text-center text-xl text-white/70">
+                      Cargando ranking online…
+                    </p>
+                  )}
+                  {rankingError && (
+                    <p role="alert" className="mb-3 text-lg text-[#FF8FA3]">
+                      {rankingError}
+                    </p>
+                  )}
+                  {!rankingCargando && rankingOnline && rankingOnline.top.length > 0 && (
+                    <>
+                      <ol className="divide-y divide-white/[0.07] border-4 border-black bg-[#0A1222]">
+                        {rankingOnline.top.map((entrada) => {
+                          const esPropia = entrada.jugadorId === jugadorIdPropio;
+                          return (
+                            <li
+                              key={`${entrada.jugadorId}-${entrada.tiempoMs}`}
+                              className={`flex items-center gap-3 px-2 py-3 text-xl ${
+                                esPropia ? 'bg-[#FACC15]/15' : ''
+                              }`}
+                            >
+                              <span
+                                className={`w-10 shrink-0 text-3xl ${
+                                  ['text-[#FACC15]', 'text-[#4DD6E8]', 'text-[#F0506E]'][
+                                    (entrada.posicion ?? 1) - 1
+                                  ] ?? 'text-white/55'
+                                }`}
+                              >
+                                #{entrada.posicion ?? '–'}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-white">
+                                {entrada.nombre}
+                                {esPropia ? ' (tú)' : ''}
+                              </span>
+                              <span
+                                className="shrink-0 text-lg font-bold text-[#4DD6E8]"
+                                style={FONT_DISPLAY}
+                              >
+                                {formatearTiempo(entrada.tiempoMs)}
+                              </span>
+                              <span className="w-16 shrink-0 text-right text-lg text-white/55">
+                                {entrada.puntos} pts
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                      {rankingOnline.posicionPropia != null && (
+                        <p className="mt-3 text-center text-lg text-[#FACC15]">
+                          Tu posición hoy: #{rankingOnline.posicionPropia} de{' '}
+                          {rankingOnline.total}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {!rankingCargando && !rankingError && rankingOnline?.top.length === 0 && (
+                    <p className="py-6 text-center text-xl text-white/60">
+                      Aún sin tiempos online hoy. Completa las 3 metas del reto de hoy para
+                      estrenar la tabla.
+                    </p>
+                  )}
+                  {(rankingError != null ||
+                    (!rankingCargando && rankingOnline?.top.length === 0)) &&
+                    leaderboard.length > 0 && (
+                      <>
+                        <p className="mb-2 mt-4 text-lg text-white/70">Tu ranking local:</p>
+                        <ScoreList entries={leaderboard.slice(0, 100)} highlightScore={record} />
+                      </>
+                    )}
+                </>
+              )}
+            </section>
+          )}
+          {retoTab === 'calendario' && (
+            <>
+          <p className="mb-1 text-center text-lg text-white/80">
+            {retoActivo && !retoActivo.esHoy ? (
+              <>
+                Día seteado · <span className="capitalize">{retoActivo.etiqueta}</span>
+              </>
             ) : (
-              <p className="text-lg text-white/75">
-                {controlMode === 'puntero'
-                  ? '🖱️ Sin cámara · ratón o táctil · barra espaciadora también dispara'
-                  : '📷 Requiere webcam · todo se procesa localmente en tu navegador'}
+              <>
+                Reto de hoy · <span className="capitalize">{retosDiarios[0]?.etiqueta}</span>
+              </>
+            )}
+          </p>
+          <p className="mb-3 border-4 border-black bg-[#0A1222] py-4 text-center">
+            <code style={FONT_DISPLAY} className="select-all text-2xl font-bold text-[#5FD068]">
+              {retoActivo && !retoActivo.esHoy ? retoActivo.codigo : codigoDiario}
+            </code>
+          </p>
+          <p className="mb-4 text-center text-lg text-white/70">
+            {retoActivo && !retoActivo.esHoy
+              ? 'Este es el código del día seteado: sus logros a cumplir son los que se muestran abajo. Setea otro día para ver los suyos.'
+              : 'Este es el código del reto de hoy: la partida del día, con las mismas aves para todos. Abajo tienes los retos de los días anteriores.'}
+          </p>
+          <h3 style={FONT_DISPLAY} className="mb-1 text-xl text-[#FACC15]">
+            Retos diarios
+          </h3>
+          <p className="mb-3 text-lg text-white/70">
+            Cada día, un código distinto con las mismas aves para todos (el día cambia a medianoche
+            de Lima). Pulsa un día para ver su reto y setearlo como día activo; los días pasados se
+            juegan como práctica, sin metas, monedas ni ranking.
+          </p>
+          {retoActivo && (
+            <section
+              aria-label="Logro del día seteado"
+              className="mb-4 border-4 border-black bg-[#0A1222] p-3 shadow-[inset_0_0_0_3px_#4DD6E8]"
+            >
+              <h4 style={FONT_DISPLAY} className="mb-1 text-xl text-[#4DD6E8]">
+                🏅 Logro del día seteado
+              </h4>
+              <p className="text-lg leading-snug text-white/85">
+                <span className="capitalize">{retoActivo.etiqueta}</span> ·{' '}
+                <code style={FONT_DISPLAY} className="text-[#5FD068]">
+                  {retoActivo.codigo}
+                </code>{' '}
+                · {retoActivo.dificultad === 'hard' ? '🔥 reto difícil' : 'reto normal'} ·{' '}
+                {retoActivo.completado
+                  ? '✅ completado: este día ya cuenta para el logro «Reto cumplido» 📅'
+                  : 'pendiente: completa estos logros del día jugando este reto'}
+              </p>
+              <ul className="mt-2 space-y-1 text-lg leading-snug text-white/85">
+                {(retoActivoLogros ?? []).map((obj) => (
+                  <li key={obj.id} className="flex items-baseline justify-between gap-3">
+                    <span>
+                      {obj.cumplido ? '✅' : '⬜'} {obj.label}
+                    </span>
+                    <span className="shrink-0 text-white/60">
+                      {obj.actual}/{obj.objetivo}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <h4 style={FONT_DISPLAY} className="mb-1 text-xl text-[#FACC15]">
+            📅 Tu progreso de retos cumplidos por días
+          </h4>
+          <p className="mb-2 text-lg text-white/70">
+            {retosCompletados.length} retos cumplidos en total · últimos 30 días:{' '}
+            {retosDiarios.filter((r) => r.completado).length}/30 ✅ (pulsa un día para jugar ese
+            reto, aunque sea pasado)
+          </p>
+          <div className="mb-5 grid grid-cols-6 gap-1.5 sm:grid-cols-10" role="group" aria-label="Retos cumplidos por día">
+            {[...retosDiarios].reverse().map((reto) => (
+              <button
+                key={reto.clave}
+                type="button"
+                onClick={conClic(() => abrirRetoPreview(reto))}
+                aria-label={`${reto.etiqueta}${reto.completado ? ', completado' : ''}${reto.esHoy ? ', reto de hoy' : ''}`}
+                title={reto.etiqueta}
+                className={`cursor-pointer border-2 border-black px-1 py-1.5 text-center text-lg leading-none transition hover:brightness-125 ${reto.completado ? 'bg-[#5FD068] font-bold text-[#0B2410]' : 'bg-white/5 text-white/60'} ${reto.esHoy && !retoActivoClave ? 'ring-2 ring-[#FACC15]' : ''} ${reto.clave === retoActivoClave ? 'ring-2 ring-[#4DD6E8]' : ''} ${FOCO}`}
+              >
+                {reto.fecha.getDate()}
+                {reto.completado ? ' ✅' : ''}
+              </button>
+            ))}
+          </div>
+          {retoPreview && (
+            <section
+              aria-label="Reto seleccionado"
+              className="mb-5 border-4 border-black bg-[#0A1222] p-4 shadow-[inset_0_0_0_3px_#FACC15]"
+            >
+              <h4 style={FONT_DISPLAY} className="mb-2 text-xl text-[#FACC15]">
+                🎯 Reto que se está seteando
+              </h4>
+              <p className="text-xl text-white">
+                <span className="capitalize">{retoPreview.etiqueta}</span>
+                {retoPreview.esHoy && (
+                  <span className="ml-2 bg-[#FACC15] px-1.5 py-0.5 text-base font-bold text-[#0F172A]">
+                    RETO DE HOY
+                  </span>
+                )}
+                {retoActivoClave === retoPreview.clave && (
+                  <span className="ml-2 bg-[#4DD6E8] px-1.5 py-0.5 text-base font-bold text-[#083344]">
+                    📌 DÍA SETEADO
+                  </span>
+                )}
+              </p>
+              <p className="mt-1 text-xl">
+                Código:{' '}
+                <code style={FONT_DISPLAY} className="text-2xl text-[#5FD068]">
+                  {retoPreview.codigo}
+                </code>
+              </p>
+              <ul className="mt-3 space-y-1.5 text-lg leading-snug text-white/85">
+                <li>
+                  📋 Lo que debes cumplir: supera la meta de cada ronda ({' '}
+                  {retoPreview.dificultad === 'hard' ? '60%' : '50%'} de aciertos) antes de quedarte
+                  sin balas o sin tiempo.
+                </li>
+                <li>
+                  🦆 Reto{' '}
+                  {retoPreview.dificultad === 'hard'
+                    ? 'difícil: 2 balas por ronda · 28 s · doradas ×5.'
+                    : 'normal: 4 balas por ronda · 35 s · ritmo suave.'}
+                </li>
+                <li>
+                  🎲 Secuencia determinista: las mismas aves, en el mismo orden y posiciones para
+                  todos los jugadores de este reto.
+                </li>
+                <li>
+                  🏅 Ligado a logros:{' '}
+                  {retoPreview.esHoy
+                    ? retoPreview.completado
+                      ? 'este reto ya está completado (cuenta para el logro «Reto cumplido» 📅).'
+                      : 'al cumplir sus 3 metas sumas un reto diario más y progresa el logro «Reto cumplido» 📅.'
+                    : 'día pasado: se juega como práctica, sin metas, monedas ni ranking (sus marcas guardadas son históricas).'}
+                </li>
+              </ul>
+              <p className="mt-3 text-lg text-white/70">🏅 Logros a cumplir de este día:</p>
+              <ul className="mt-1 space-y-1 text-lg leading-snug text-white/85">
+                {logrosDelDia(retoPreview.dificultad, retosProgreso[retoPreview.clave] ?? null).map(
+                  (obj) => (
+                    <li key={obj.id} className="flex items-baseline justify-between gap-3">
+                      <span>
+                        {obj.cumplido ? '✅' : '⬜'} {obj.label}
+                      </span>
+                      <span className="shrink-0 text-white/60">
+                        {obj.actual}/{obj.objetivo}
+                      </span>
+                    </li>
+                  ),
+                )}
+              </ul>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={retoActivoClave === retoPreview.clave}
+                  onClick={conClic(() => onSetRetoActivo?.(retoPreview.clave))}
+                  className={`${BOTON_SUAVE} !bg-[#FACC15] !text-[#0F172A] disabled:opacity-60`}
+                >
+                  {retoActivoClave === retoPreview.clave
+                    ? '📌 DÍA SETEADO ✓'
+                    : '📅 SETTEAR ESTE DÍA'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRequesting}
+                  onClick={conClic(() => {
+                    const { clave, esHoy } = retoPreview;
+                    onSetRetoActivo?.(clave);
+                    closePanel();
+                    if (esHoy) onDaily();
+                    else onSeedPlay(semillaDeClave(clave), false);
+                  })}
+                  className={`${BOTON_SUAVE} !bg-[#22D3EE] !text-[#083344]`}
+                >
+                  {retoPreview.esHoy ? '▶ JUGAR ESTE RETO' : '▶ JUGAR EN PRÁCTICA'}
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={infoRetoAbierta}
+                  onClick={conClic(() => setInfoRetoAbierta((v) => !v))}
+                  className={`${BOTON_SUAVE} !bg-[#233A63]`}
+                >
+                  {infoRetoAbierta ? 'OCULTAR INFORMACIÓN' : 'ℹ️ MÁS INFORMACIÓN'}
+                </button>
+                <button
+                  type="button"
+                  onClick={conClic(() => {
+                    setRetoPreview(null);
+                    setInfoRetoAbierta(false);
+                  })}
+                  className={BOTON_SUAVE}
+                >
+                  Volver a la lista
+                </button>
+              </div>
+              {infoRetoAbierta && (
+                <div className="mt-4 border-4 border-black bg-black/40 p-3 text-lg leading-snug text-white/85">
+                  <h5 style={FONT_DISPLAY} className="mb-2 text-xl text-[#4DD6E8]">
+                    ℹ️ Detalle de este reto
+                  </h5>
+                  <ul className="space-y-2">
+                    <li>
+                      📅 <span className="capitalize">{retoPreview.etiqueta}</span> · código{' '}
+                      <code style={FONT_DISPLAY} className="text-[#5FD068]">
+                        {retoPreview.codigo}
+                      </code>{' '}
+                      · reto {retoPreview.dificultad === 'hard' ? '🔥 difícil' : 'normal'}.
+                    </li>
+                    <li>
+                      🎯 <strong>Objetivo:</strong> en cada ronda, acierta al menos el{' '}
+                      {retoPreview.dificultad === 'hard' ? '60%' : '50%'} de las aves abatibles
+                      antes de quedarte sin balas o sin tiempo. Si no llegas a la meta, pierdes una
+                      vida.
+                    </li>
+                    <li>
+                      ⚙️ <strong>Ajustes de este reto:</strong>{' '}
+                      {retoPreview.dificultad === 'hard'
+                        ? '2 balas por ronda · 28 s por ronda · aves doradas con probabilidad ×5 · ritmo rápido.'
+                        : '4 balas por ronda · 35 s por ronda · aves doradas con probabilidad ×1 · ritmo suave.'}
+                    </li>
+                    <li>
+                      🦆 <strong>Qué cazar:</strong> patos y palomas valen 100 pts (las doradas ×5),
+                      +50 pts extra si es tu primer acierto de la ronda; las rachas seguidas suman
+                      bonus.
+                    </li>
+                    <li>
+                      🚫 <strong>Especies protegidas</strong> (cuervo, cóndor, águila, búho…): no
+                      les dispares — huyen y restan 200 pts.
+                    </li>
+                    <li>
+                      🏅 <strong>Logros de este día</strong> (se cumplen jugando este reto y quedan
+                      guardados para esta fecha):
+                      <ul className="mt-1 space-y-1">
+                        {logrosDelDia(
+                          retoPreview.dificultad,
+                          retosProgreso[retoPreview.clave] ?? null,
+                        ).map((obj) => (
+                          <li key={obj.id} className="flex items-baseline justify-between gap-3">
+                            <span>
+                              {obj.cumplido ? '✅' : '⬜'} {obj.label}
+                            </span>
+                            <span className="shrink-0 text-white/60">
+                              {obj.actual}/{obj.objetivo}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {retoPreview.esHoy
+                        ? 'Además, completar las 3 metas suma al logro global «Reto cumplido» 📅.'
+                        : 'Día pasado: como práctica no suma metas ni logros nuevos.'}
+                    </li>
+                    <li>
+                      📌 <strong>Al jugarlo</strong> queda seteado como día activo
+                      {retoPreview.esHoy
+                        ? ' y tus marcas y metas de hoy se guardan al cumplirse, también si cierras la partida.'
+                        : ', sin mover metas ni ranking.'}
+                    </li>
+                    <li>
+                      🎲 <strong>Misma partida para todos:</strong> con este código, la secuencia de
+                      aves es idéntica para cualquier jugador; puedes compartir el código{' '}
+                      <code style={FONT_DISPLAY} className="text-[#5FD068]">
+                        {retoPreview.codigo}
+                      </code>
+                      .
+                    </li>
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
+          <ul className="mb-5 divide-y divide-white/[0.07] border-4 border-black bg-[#0A1222]">
+            {retosDiarios.map((reto) => (
+              <li key={reto.clave}>
+                <button
+                  type="button"
+                  disabled={isRequesting}
+                  onClick={conClic(() => abrirRetoPreview(reto))}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-left text-xl transition hover:bg-white/10 disabled:opacity-40 ${reto.clave === retoActivoClave ? 'bg-[#4DD6E8]/20' : reto.esHoy && !retoActivoClave ? 'bg-[#FACC15]/25' : ''} ${FOCO}`}
+                >
+                  <span>
+                    <span className="text-white capitalize">{reto.etiqueta}</span>
+                    <span
+                      className={`ml-2 px-1.5 py-0.5 text-base font-bold ${
+                        reto.dificultad === 'hard'
+                          ? 'bg-[#F0506E] text-white'
+                          : 'bg-[#233A63] text-white/85'
+                      }`}
+                    >
+                      {reto.dificultad === 'hard' ? '🔥 Difícil' : 'Normal'}
+                    </span>
+                    {reto.completado && (
+                      <span className="ml-2 bg-[#5FD068] px-1.5 py-0.5 text-base font-bold text-[#0B2410]">
+                        ✅ Completado
+                      </span>
+                    )}
+                    {reto.clave === retoActivoClave && (
+                      <span className="ml-2 bg-[#4DD6E8] px-1.5 py-0.5 text-base font-bold text-[#083344]">
+                        📌 Seteado
+                      </span>
+                    )}
+                    {reto.esHoy && (
+                      <span className="ml-2 bg-[#FACC15] px-1.5 py-0.5 text-base font-bold text-[#0F172A]">
+                        RETO DE HOY
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <code style={FONT_DISPLAY} className="text-lg text-[#5FD068]">
+                      {reto.codigo}
+                    </code>
+                    <span className="text-base font-bold text-[#FACC15]">▶ JUGAR</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={conClic(() => {
+              const hoyReto = retosDiarios[0];
+              if (hoyReto) setRetoPreview(hoyReto);
+            })}
+            disabled={isRequesting}
+            className={`${BOTON_SUAVE} mb-5 w-full !bg-[#22D3EE] !text-[#083344]`}
+          >
+            Jugar el reto de hoy
+          </button>
+          <form onSubmit={handleSeedSubmit}>
+            <label htmlFor="codigo-semilla" className="mb-2 block text-lg text-white/80">
+              ¿Te pasaron un código?
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="codigo-semilla"
+                type="text"
+                value={codigoInput}
+                onChange={(e) => setCodigoInput(e.target.value)}
+                placeholder="HUNT-……"
+                autoComplete="off"
+                aria-invalid={errorSemilla ? true : undefined}
+                aria-describedby={errorSemilla ? 'error-semilla' : undefined}
+                className={`min-w-0 flex-1 border-4 border-black bg-[#0A1222] px-3.5 py-2.5 text-xl uppercase text-white placeholder:text-white/35 ${FOCO}`}
+              />
+              <button type="submit" disabled={isRequesting} className={BOTON_SUAVE}>
+                Jugar
+              </button>
+            </div>
+            {errorSemilla && (
+              <p id="error-semilla" role="alert" className="mt-2 text-lg text-[#FF8FA3]">
+                {errorSemilla}
               </p>
             )}
-          </footer>
-        </div>
-      </CrtFrame>
-
-      {/* ===== MODALES ===== */}
-      <Top100Modal
-        open={topOpen}
-        onClose={() => setTopOpen(false)}
-        entries={leaderboard}
-        highlightScore={highscore.puntuacion > 0 ? highscore.puntuacion : undefined}
-        beep={beep}
-      />
-
-      <AchievementsModal
-        open={achievementsOpen}
-        onClose={() => setAchievementsOpen(false)}
-        desbloqueados={desbloqueados}
-        beep={beep}
-      />
-    </main>
+          </form>
+            </>
+          )}
+          {retoTab === 'logros' && (
+            <AchievementsList
+              desbloqueados={desbloqueados}
+              stats={statsProgreso}
+              logrosDia={
+                retoActivo && retoActivoLogros
+                  ? { etiqueta: retoActivo.etiqueta, objetivos: retoActivoLogros }
+                  : null
+              }
+            />
+          )}
+        </Modal>
+      </main>
+    </>
   );
 }

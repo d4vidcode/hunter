@@ -2,15 +2,33 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACHIEVEMENTS,
+  comprarMira,
+  esMiraPropia,
   loadProgression,
+  logrosDelDia,
+  MONEDAS_EXTRA_TODAS,
+  MONEDAS_POR_META,
+  objetivosMetasDia,
+  PRECIO_MIRAS,
+  progresoLogro,
+  rachaRetosHoy,
   recordRun,
+  registrarAvanceDia,
+  retoCompletoEn,
   sanitizeProgression,
+  saveProgression,
+  setRetoActivo,
+  type ProgressionState,
 } from '../src/game/achievements.ts';
 import {
+  claveHoyLima,
   codigoSemilla,
   decodificarSemilla,
+  desplazarClave,
+  semillaDeClave,
   semillaDelDia,
   siguienteAleatorio,
+  varianteReto,
 } from '../src/game/seed.ts';
 import { DOG_SKINS, isDogSkinUnlocked } from '../src/game/skins.ts';
 import { gameReducer, initialGameState } from '../src/game/gameState.ts';
@@ -118,15 +136,17 @@ describe('logros: recordRun acumula y desbloquea una sola vez', () => {
       storage,
       Date.UTC(2026, 0, 15),
     );
-    for (const id of ['primerave', 'dorado', 'perfecto', 'racha5', 'ronda5', 'puntos3000', 'diaria', 'amigo-perro']) {
+    // Sin retoClave de hoy no hay «Reto cumplido»: las metas del día no se cumplen.
+    for (const id of ['primerave', 'dorado', 'perfecto', 'racha5', 'ronda5', 'puntos3000', 'amigo-perro']) {
       assert.ok(r.newlyUnlocked.includes(id as never), `falta ${id}`);
     }
     assert.ok(!r.newlyUnlocked.includes('caceria10'));
+    assert.ok(!r.newlyUnlocked.includes('diaria'));
     const cargado = loadProgression(storage);
     assert.equal(cargado.stats.totalHunts, 1);
     assert.equal(cargado.stats.totalGames, 1);
     assert.equal(cargado.stats.goldenHunts, 1);
-    assert.equal(cargado.stats.dailyCompleted, 1);
+    assert.equal(cargado.stats.dailyCompleted, 0);
     assert.ok(cargado.unlocked.dorado);
   });
 
@@ -187,5 +207,384 @@ describe('skins: ajustes saneados y desbloqueo por logro', () => {
         assert.ok(idsLogros.has(skin.requirement as never), `requisito ${skin.requirement}`);
       }
     }
+  });
+
+  it('progresoLogro refleja actual/objetivo de cada logro según las stats', () => {
+    const vacio: ProgressionState['stats'] = {
+      totalGames: 0,
+      totalHunts: 0,
+      goldenHunts: 0,
+      bestScore: 0,
+      bestRound: 0,
+      bestStreak: 0,
+      perfectRounds: 0,
+      dailyCompleted: 0,
+      dogHits: 0,
+      protectedHits: 0,
+      bestStreak: 0,
+    };
+    assert.deepEqual(progresoLogro('primerave', vacio), { actual: 0, objetivo: 1 });
+    assert.deepEqual(progresoLogro('puntos3000', vacio), { actual: 0, objetivo: 3000 });
+    const conStats: ProgressionState['stats'] = {
+      ...vacio,
+      totalHunts: 7,
+      goldenHunts: 1,
+      bestStreak: 3,
+      bestRound: 4,
+      bestScore: 1250,
+      totalGames: 12,
+    };
+    assert.deepEqual(progresoLogro('caceria10', conStats), { actual: 7, objetivo: 10 });
+    assert.deepEqual(progresoLogro('caceria50', conStats), { actual: 7, objetivo: 50 });
+    assert.deepEqual(progresoLogro('dorado', conStats), { actual: 1, objetivo: 1 });
+    assert.deepEqual(progresoLogro('racha5', conStats), { actual: 3, objetivo: 5 });
+    assert.deepEqual(progresoLogro('ronda5', conStats), { actual: 4, objetivo: 5 });
+    assert.deepEqual(progresoLogro('puntos3000', conStats), { actual: 1250, objetivo: 3000 });
+    assert.deepEqual(progresoLogro('veterano', conStats), { actual: 12, objetivo: 10 });
+    assert.deepEqual(progresoLogro('amigo-perro', conStats), { actual: 0, objetivo: 1 });
+    for (const def of ACHIEVEMENTS) {
+      const p = progresoLogro(def.id, conStats);
+      assert.ok(p.objetivo > 0, def.id);
+      assert.ok(p.actual >= 0, def.id);
+    }
+  });
+
+  it('setRetoActivo setea un día pasado o el de hoy y persiste; null vuelve a hoy', () => {
+    const storage = storageFalso();
+    assert.equal(sanitizeProgression({ retoActivoClave: '2026-12-10' }).retoActivoClave, '2026-12-10');
+    assert.equal(sanitizeProgression({ retoActivoClave: 'ayer' as never }).retoActivoClave, null);
+    assert.equal(sanitizeProgression({}).retoActivoClave, null);
+
+    const seteado = setRetoActivo('2026-12-01', storage);
+    assert.equal(seteado.retoActivoClave, '2026-12-01');
+    assert.equal(loadProgression(storage).retoActivoClave, '2026-12-01');
+
+    const limpio = setRetoActivo(null, storage);
+    assert.equal(limpio.retoActivoClave, null);
+    assert.equal(loadProgression(storage).retoActivoClave, null);
+    assert.equal(setRetoActivo('no-es-fecha', storage).retoActivoClave, null);
+  });
+
+  it('jugar el reto de hoy setea ese día y cumple las metas una sola vez; lo normal conserva el seteado', () => {
+    const storage = storageFalso();
+    // Instante fijo del 2026-12-03 en Lima (15:00 UTC = 10:00 Lima).
+    const ahora = Date.UTC(2026, 11, 3, 15, 0, 0);
+    assert.equal(claveHoyLima(new Date(ahora)), '2026-12-03');
+    setRetoActivo('2026-12-05', storage);
+    const normal = recordRun(
+      {
+        hunts: 3,
+        goldenHunts: 0,
+        score: 300,
+        round: 1,
+        perfectRounds: 0,
+        dogHits: 0,
+        protectedHits: 0,
+        bestStreak: 2,
+        daily: false,
+      },
+      storage,
+      ahora,
+    );
+    assert.equal(normal.state.retoActivoClave, '2026-12-05');
+
+    const objetivos = objetivosMetasDia(varianteReto(semillaDeClave('2026-12-03')).dificultad);
+    const runReto = {
+      hunts: objetivos.cacerias,
+      goldenHunts: 0,
+      score: objetivos.puntos,
+      round: objetivos.ronda,
+      perfectRounds: 0,
+      dogHits: 0,
+      protectedHits: 0,
+      bestStreak: 4,
+      daily: true,
+      retoClave: '2026-12-03',
+    };
+    const reto = recordRun(runReto, storage, ahora);
+    assert.equal(reto.state.retoActivoClave, '2026-12-03');
+    assert.ok(reto.state.retosCompletados.includes('2026-12-03'));
+    assert.equal(reto.state.stats.dailyCompleted, 1);
+    assert.equal(loadProgression(storage).retoActivoClave, '2026-12-03');
+    const dia = reto.state.retosProgreso['2026-12-03'];
+    assert.equal(dia.completado, true);
+    assert.equal(dia.cacerias, objetivos.cacerias);
+    assert.equal(dia.mejorPuntuacion, objetivos.puntos);
+    assert.equal(dia.mejorRonda, objetivos.ronda);
+    const iso = new Date(ahora).toISOString();
+    assert.deepEqual(dia.metasCumplidas, { ronda: iso, cacerias: iso, puntos: iso });
+    assert.equal(retoCompletoEn('2026-12-03', dia), true);
+
+    // Repetir la misma partida el mismo día no vuelve a contar el reto.
+    const repetido = recordRun(runReto, storage, ahora + 60_000);
+    assert.equal(repetido.state.stats.dailyCompleted, 1);
+    assert.deepEqual(repetido.state.retosProgreso['2026-12-03'].metasCumplidas, {
+      ronda: iso,
+      cacerias: iso,
+      puntos: iso,
+    });
+  });
+
+  it('terminar el reto de hoy sin alcanzar las metas ya no lo marca completado', () => {
+    const storage = storageFalso();
+    const ahora = Date.UTC(2026, 11, 3, 15, 0, 0);
+    const resultado = recordRun(
+      {
+        hunts: 1,
+        goldenHunts: 0,
+        score: 100,
+        round: 1,
+        perfectRounds: 0,
+        dogHits: 0,
+        protectedHits: 0,
+        bestStreak: 1,
+        daily: true,
+        retoClave: '2026-12-03',
+      },
+      storage,
+      ahora,
+    );
+    const dia = resultado.state.retosProgreso['2026-12-03'];
+    assert.equal(dia.completado, false);
+    assert.deepEqual(dia.metasCumplidas, {});
+    assert.equal(resultado.state.stats.dailyCompleted, 0);
+    assert.ok(!resultado.state.retosCompletados.includes('2026-12-03'));
+    assert.equal(retoCompletoEn('2026-12-03', dia), false);
+  });
+
+  it('registrarAvanceDia fija cada meta una sola vez y rechaza días pasados', () => {
+    const storage = storageFalso();
+    const ahora = Date.UTC(2026, 11, 3, 15, 0, 0);
+    const dificultadHoy = varianteReto(semillaDeClave('2026-12-03')).dificultad;
+    const objetivos = objetivosMetasDia(dificultadHoy);
+    const marcas = { ronda: 1, cacerias: objetivos.cacerias, puntuacion: 0 };
+    const primero = registrarAvanceDia('2026-12-03', dificultadHoy, marcas, storage, ahora);
+    assert.deepEqual(primero.nuevasMetas, ['cacerias']);
+    assert.equal(
+      primero.state.retosProgreso['2026-12-03'].metasCumplidas.cacerias,
+      new Date(ahora).toISOString(),
+    );
+    const segundo = registrarAvanceDia('2026-12-03', dificultadHoy, marcas, storage, ahora + 60_000);
+    assert.deepEqual(segundo.nuevasMetas, []);
+    assert.equal(
+      segundo.state.retosProgreso['2026-12-03'].metasCumplidas.cacerias,
+      new Date(ahora).toISOString(),
+    );
+    const pasado = registrarAvanceDia('2026-12-01', 'normal', marcas, storage, ahora);
+    assert.deepEqual(pasado.nuevasMetas, []);
+    assert.equal(pasado.state.retosProgreso['2026-12-01'], undefined);
+  });
+
+  it('rachaRetosHoy cuenta los días seguidos con las 3 metas (hoy incompleto no la rompe)', () => {
+    const diaCompleto = (clave: string) => {
+      const o = objetivosMetasDia(varianteReto(semillaDeClave(clave)).dificultad);
+      const iso = '2026-12-01T00:00:00.000Z';
+      return {
+        mejorPuntuacion: o.puntos,
+        mejorRonda: o.ronda,
+        cacerias: o.cacerias,
+        doradas: 0,
+        completado: true,
+        metasCumplidas: { ronda: iso, cacerias: iso, puntos: iso },
+      };
+    };
+    const estado = sanitizeProgression({
+      retosProgreso: {
+        '2026-12-01': diaCompleto('2026-12-01'),
+        '2026-12-02': diaCompleto('2026-12-02'),
+        '2026-12-03': diaCompleto('2026-12-03'),
+      },
+    });
+    assert.equal(rachaRetosHoy('2026-12-03', estado.retosProgreso), 3);
+    const hoyIncompleto = sanitizeProgression({
+      retosProgreso: {
+        '2026-12-01': diaCompleto('2026-12-01'),
+        '2026-12-02': diaCompleto('2026-12-02'),
+        '2026-12-03': { mejorPuntuacion: 0, mejorRonda: 1, cacerias: 0, doradas: 0, completado: false },
+      } as never,
+    });
+    assert.equal(rachaRetosHoy('2026-12-03', hoyIncompleto.retosProgreso), 2);
+    assert.equal(rachaRetosHoy('2026-12-03', {}), 0);
+  });
+
+  it('logrosDelDia: cambian con la fecha seteada (objetivos y progreso por día)', () => {
+    const storage = storageFalso();
+    const ahora = Date.UTC(2026, 11, 3, 15, 0, 0);
+    setRetoActivo('2026-12-03', storage);
+    const dificultad = varianteReto(semillaDeClave('2026-12-03')).dificultad;
+    const objetivos = objetivosMetasDia(dificultad);
+    recordRun(
+      {
+        hunts: objetivos.cacerias,
+        goldenHunts: 1,
+        score: objetivos.puntos,
+        round: objetivos.ronda - 1,
+        perfectRounds: 0,
+        dogHits: 0,
+        protectedHits: 0,
+        bestStreak: 4,
+        daily: true,
+        retoClave: '2026-12-03',
+      },
+      storage,
+      ahora,
+    );
+    const estado = loadProgression(storage);
+    const diaJugado = logrosDelDia(dificultad, estado.retosProgreso['2026-12-03'] ?? null);
+    assert.deepEqual(
+      diaJugado.map((o) => o.id),
+      ['ronda', 'cacerias', 'puntos'],
+    );
+    assert.deepEqual([diaJugado[0].actual, diaJugado[0].objetivo], [objetivos.ronda - 1, objetivos.ronda]);
+    assert.equal(diaJugado[0].cumplido, false);
+    assert.equal(diaJugado[0].cumplidaEn, null);
+    assert.deepEqual([diaJugado[1].actual, diaJugado[1].objetivo], [objetivos.cacerias, objetivos.cacerias]);
+    assert.equal(diaJugado[1].cumplido, true);
+    assert.equal(diaJugado[1].cumplidaEn, new Date(ahora).toISOString());
+    assert.deepEqual([diaJugado[2].actual, diaJugado[2].objetivo], [objetivos.puntos, objetivos.puntos]);
+    assert.equal(diaJugado[2].cumplido, true);
+
+    // Otro día seteado (difícil, sin jugar): objetivos distintos y progreso a cero.
+    const otroDia = logrosDelDia('hard', estado.retosProgreso['2026-12-01'] ?? null);
+    assert.deepEqual([otroDia[0].actual, otroDia[0].objetivo], [0, 4]);
+    assert.deepEqual([otroDia[1].actual, otroDia[1].objetivo], [0, 8]);
+    assert.deepEqual([otroDia[2].actual, otroDia[2].objetivo], [0, 1000]);
+    assert.ok(otroDia.every((o) => !o.cumplido));
+
+    // Saneo: marcas y metas inválidas se descartan, las válidas se conservan.
+    const saneado = sanitizeProgression({
+      retosProgreso: {
+        '2026-12-03': {
+          mejorPuntuacion: 650,
+          mejorRonda: 2,
+          cacerias: 6,
+          doradas: 1,
+          completado: true,
+          metasCumplidas: { ronda: '2026-12-03T15:00:00.000Z', cacerias: 123 },
+        },
+        'no-fecha': { mejorPuntuacion: 999 },
+      } as never,
+    });
+    assert.equal(saneado.retosProgreso['2026-12-03'].cacerias, 6);
+    assert.equal(saneado.retosProgreso['2026-12-03'].metasCumplidas.ronda, '2026-12-03T15:00:00.000Z');
+    assert.equal(saneado.retosProgreso['2026-12-03'].metasCumplidas.cacerias, undefined);
+    assert.equal(saneado.retosProgreso['no-fecha'], undefined);
+  });
+});
+
+describe('monedas del reto diario (Fase 3)', () => {
+  const marcasPara = (parcial: boolean) => {
+    const clave = claveHoyLima();
+    const dificultad = varianteReto(semillaDeClave(clave)).dificultad;
+    const obj = objetivosMetasDia(dificultad);
+    return {
+      clave,
+      dificultad,
+      todas: { ronda: obj.ronda, cacerias: obj.cacerias, puntuacion: obj.puntos },
+      soloRonda: parcial
+        ? { ronda: obj.ronda, cacerias: 0, puntuacion: 0 }
+        : { ronda: obj.ronda, cacerias: obj.cacerias, puntuacion: obj.puntos },
+    };
+  };
+
+  it('paga +10 por meta nueva y +20 extra por el trío (50/día), idempotente', () => {
+    const storage = storageFalso();
+    const { clave, dificultad, soloRonda, todas } = marcasPara(true);
+
+    const parcial = registrarAvanceDia(clave, dificultad, soloRonda, storage);
+    assert.deepEqual(parcial.nuevasMetas, ['ronda']);
+    assert.equal(parcial.monedasGanadas, MONEDAS_POR_META);
+    assert.equal(parcial.state.monedas, MONEDAS_POR_META);
+
+    const completo = registrarAvanceDia(clave, dificultad, todas, storage);
+    assert.equal(completo.monedasGanadas, 2 * MONEDAS_POR_META + MONEDAS_EXTRA_TODAS);
+    assert.equal(completo.state.monedas, 50);
+
+    // Re-registrar las mismas marcas no vuelve a pagar.
+    const otraVez = registrarAvanceDia(clave, dificultad, todas, storage);
+    assert.equal(otraVez.monedasGanadas, 0);
+    assert.equal(otraVez.state.monedas, 50);
+  });
+
+  it('recordRun paga al cerrar la partida si el registro en vivo no lo hizo', () => {
+    const storage = storageFalso();
+    const { clave, todas } = marcasPara(false);
+    const run = {
+      hunts: todas.cacerias,
+      goldenHunts: 0,
+      score: todas.puntuacion,
+      round: todas.ronda,
+      perfectRounds: 0,
+      dogHits: 0,
+      protectedHits: 0,
+      bestStreak: 0,
+      daily: true,
+      retoClave: clave,
+    };
+    const primera = recordRun(run, storage);
+    assert.equal(primera.state.monedas, 50);
+    const segunda = recordRun(run, storage);
+    assert.equal(segunda.state.monedas, 50);
+  });
+
+  it('un día pasado jugado como reto no mueve monedas', () => {
+    const storage = storageFalso();
+    const clave = claveHoyLima();
+    const ayer = desplazarClave(clave, -1);
+    const { state } = recordRun(
+      {
+        hunts: 99,
+        goldenHunts: 0,
+        score: 9999,
+        round: 9,
+        perfectRounds: 0,
+        dogHits: 0,
+        protectedHits: 0,
+        bestStreak: 0,
+        daily: true,
+        retoClave: ayer,
+      },
+      storage,
+    );
+    assert.equal(state.monedas, 0);
+  });
+
+  it('comprarMira descuenta una sola vez, exige saldo y la clásica es gratis', () => {
+    const storage = storageFalso();
+    const base: ProgressionState = {
+      ...loadProgression(storage),
+      monedas: 100,
+    };
+    saveProgression(base, storage);
+
+    // Saldo insuficiente para la dorada (150): no cobra ni compra.
+    const sinSaldo = comprarMira('dorada', storage);
+    assert.equal(sinSaldo.comprada, false);
+    assert.equal(sinSaldo.state.monedas, 100);
+    assert.equal(esMiraPropia(sinSaldo.state, 'dorada'), false);
+
+    const compra = comprarMira('neon', storage);
+    assert.equal(compra.comprada, true);
+    assert.equal(compra.state.monedas, 100 - PRECIO_MIRAS.neon);
+    assert.equal(esMiraPropia(compra.state, 'neon'), true);
+
+    // Comprarla de nuevo no vuelve a cobrar.
+    const otraVez = comprarMira('neon', storage);
+    assert.equal(otraVez.comprada, true);
+    assert.equal(otraVez.state.monedas, 100 - PRECIO_MIRAS.neon);
+
+    // La clásica va incluida desde el principio.
+    assert.equal(esMiraPropia(compra.state, 'clasica'), true);
+    assert.equal(comprarMira('clasica', storage).comprada, true);
+    assert.equal(loadProgression(storage).monedas, 100 - PRECIO_MIRAS.neon);
+  });
+
+  it('el saneo descarta monedas inválidas y miras desconocidas o duplicadas', () => {
+    const saneado = sanitizeProgression({
+      monedas: -5,
+      mirasCompradas: ['neon', 'neon', 'inventada', 'clasica'] as never,
+    });
+    assert.equal(saneado.monedas, 0);
+    assert.deepEqual(saneado.mirasCompradas, ['neon']);
   });
 });

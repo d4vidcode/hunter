@@ -10,6 +10,7 @@ import {
   type ReticleSkinId,
 } from '../game/skins';
 import type { AppSettings } from '../settings';
+import { PRECIO_MIRAS } from '../game/achievements';
 
 interface SettingsPanelProps {
   settings: AppSettings;
@@ -19,6 +20,11 @@ interface SettingsPanelProps {
   onRecalibrate?: () => void;
   /** Ids de logros desbloqueados (abren las skins del perro). */
   unlockedAchievements?: readonly string[];
+  /** Saldo de monedas del reto diario (Fase 3). */
+  monedas?: number;
+  /** Miras ya compradas con monedas (la clásica va incluida). */
+  mirasCompradas?: readonly ReticleSkinId[];
+  onBuyReticleSkin?: (id: ReticleSkinId) => void;
 }
 
 const FOCO =
@@ -37,8 +43,12 @@ export function SettingsPanel({
   onClose,
   onRecalibrate,
   unlockedAchievements = [],
+  monedas = 0,
+  mirasCompradas = [],
+  onBuyReticleSkin,
 }: SettingsPanelProps) {
   const desbloqueados = new Set(unlockedAchievements);
+  const esMiraPropiaLocal = (id: ReticleSkinId) => id === 'clasica' || mirasCompradas.includes(id);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -180,11 +190,15 @@ export function SettingsPanel({
                   onChange={(e) => onChange({ reticleSkin: e.target.value as ReticleSkinId })}
                   className="mt-1 w-full cursor-pointer rounded-lg bg-black/50 px-3 py-2 text-white ring-1 ring-white/30"
                 >
-                  {RETICLE_SKIN_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {RETICLE_SKINS[id].name}
-                    </option>
-                  ))}
+                  {RETICLE_SKIN_IDS.map((id) => {
+                    const propia = esMiraPropiaLocal(id);
+                    return (
+                      <option key={id} value={id} disabled={!propia}>
+                        {RETICLE_SKINS[id].name}
+                        {propia ? '' : ` 🔒 🪙${PRECIO_MIRAS[id]}`}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
@@ -213,6 +227,31 @@ export function SettingsPanel({
               Las skins del perro se desbloquean consiguiendo logros (cazar 10 aves, una ronda
               perfecta, un ave dorada…).
             </p>
+            <div className="mt-3 rounded-xl bg-black/40 px-3 py-2.5">
+              <p className="text-sm text-white/85">
+                🪙 Saldo: <strong className="text-amber-300">{monedas} monedas</strong> · se ganan
+                +10 por cada meta del reto de hoy y +20 extra por completar las 3 (máx. 50/día).
+              </p>
+              {RETICLE_SKIN_IDS.filter((id) => !esMiraPropiaLocal(id)).map((id) => {
+                const precio = PRECIO_MIRAS[id];
+                const faltan = precio - monedas;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={faltan > 0 || !onBuyReticleSkin}
+                    onClick={() => onBuyReticleSkin?.(id)}
+                    className={`mt-2 w-full cursor-pointer rounded-lg bg-amber-400 px-3 py-2 text-sm font-black text-amber-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-white/15 disabled:text-white/50 ${FOCO}`}
+                  >
+                    Comprar mira {RETICLE_SKINS[id].name} · 🪙{precio}
+                    {faltan > 0 ? ` (te faltan ${faltan})` : ''}
+                  </button>
+                );
+              })}
+              {RETICLE_SKIN_IDS.every(esMiraPropiaLocal) && (
+                <p className="mt-2 text-sm text-white/60">Ya tienes todas las miras.</p>
+              )}
+            </div>
           </div>
 
           <div>

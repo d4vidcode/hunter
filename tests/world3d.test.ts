@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createDuck, duck3DOf, updateDuck, type Duck } from '../src/game/duck.ts';
+import {
+  claveFechaLima,
+  desplazarClave,
+  medianocheLima,
+  msHastaProximoReto,
+  semillaDeClave,
+  semillaDelDia,
+  varianteReto,
+} from '../src/game/seed.ts';
 import { musicParamsForRound } from '../src/game/sound.ts';
 import {
   createRetrievingDog,
+  dogContainsPoint,
   enqueueRetrieval,
   updateDog,
   DOG_RETRIEVE_QUEUE_SHOW_MS,
   DOG_RETRIEVE_SHOW_MS,
+  DOG_Y,
 } from '../src/game/dog.ts';
 import {
   DIFFICULTY_CONFIG,
@@ -910,6 +921,59 @@ describe('reglas Fase 6B: bonus y cierre de ronda', () => {
       ),
       'ninguna ave muerta se queda en pantalla',
     );
+  });
+});
+
+describe('varianteReto: cada reto diario es distinto y determinista', () => {
+  it('la misma semilla da siempre la misma dificultad y no todos los días coinciden', () => {
+    const hoy = new Date();
+    const semilla = semillaDelDia(hoy);
+    assert.equal(varianteReto(semilla).dificultad, varianteReto(semilla).dificultad);
+    const dificultades = new Set<string>();
+    for (let i = 0; i < 30; i++) {
+      const fecha = new Date(hoy);
+      fecha.setDate(hoy.getDate() - i);
+      dificultades.add(varianteReto(semillaDelDia(fecha)).dificultad);
+    }
+    assert.deepEqual([...dificultades].sort(), ['hard', 'normal']);
+  });
+});
+
+describe('día del reto en America/Lima: cambia a medianoche de Lima', () => {
+  it('antes de las 05:00 UTC aún es el día anterior; desde las 05:00 UTC ya es el nuevo', () => {
+    assert.equal(claveFechaLima(new Date('2026-01-16T04:59:59Z')), '2026-01-15');
+    assert.equal(claveFechaLima(new Date('2026-01-16T05:00:00Z')), '2026-01-16');
+    assert.equal(semillaDelDia(new Date('2026-01-16T04:59:59Z')), semillaDeClave('2026-01-15'));
+    assert.notEqual(
+      semillaDelDia(new Date('2026-01-16T04:59:59Z')),
+      semillaDelDia(new Date('2026-01-16T05:00:00Z')),
+    );
+  });
+
+  it('desplazarClave cruza meses y años; medianoche y cuenta atrás son exactos', () => {
+    assert.equal(desplazarClave('2026-01-31', 1), '2026-02-01');
+    assert.equal(desplazarClave('2026-03-01', -1), '2026-02-28');
+    assert.equal(desplazarClave('2026-12-31', 1), '2027-01-01');
+    assert.equal(medianocheLima('2026-01-16').toISOString(), '2026-01-16T05:00:00.000Z');
+    assert.equal(msHastaProximoReto(new Date('2026-01-16T05:00:00Z')), 24 * 3600 * 1000);
+    assert.equal(msHastaProximoReto(new Date('2026-01-16T04:00:00Z')), 3600 * 1000);
+  });
+});
+
+describe('hitbox del perro: cubre el cuerpo dibujado, no solo los pies', () => {
+  it('impacta en la cabeza, el lomo y los pies; falla lejos del sprite', () => {
+    const perro = createRetrievingDog(0.5, 0, 7);
+    assert.equal(perro.y, DOG_Y);
+    // Cabeza/lomo: el sprite se dibuja por encima de dog.y (antes solo
+    // contaban los pies porque la elipse estaba centrada en dog.y).
+    assert.ok(dogContainsPoint(perro, 0.52, DOG_Y - 0.18), 'la cabeza cuenta');
+    assert.ok(dogContainsPoint(perro, 0.45, DOG_Y - 0.1), 'el lomo cuenta');
+    // Pies y laterales del cuerpo siguen contando.
+    assert.ok(dogContainsPoint(perro, 0.52, DOG_Y), 'los pies cuentan');
+    assert.ok(dogContainsPoint(perro, 0.38, DOG_Y - 0.14), 'el lateral cuenta');
+    // Puntos alejados del sprite fallan.
+    assert.ok(!dogContainsPoint(perro, 0.5, DOG_Y - 0.45), 'muy por encima falla');
+    assert.ok(!dogContainsPoint(perro, 0.9, DOG_Y - 0.14), 'muy a la derecha falla');
   });
 });
 

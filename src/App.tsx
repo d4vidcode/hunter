@@ -22,12 +22,32 @@ import {
 } from './game/leaderboard';
 import { loadHighscore, saveHighscore, type Highscore } from './game/highscore';
 import {
+  comprarMira,
+  esMiraPropia,
   loadProgression,
+  objetivosMetasDia,
   recordRun,
+  registrarAvanceDia,
+  setRetoActivo,
   type AchievementId,
+  type MetaDiaId,
   type ProgressionState,
 } from './game/achievements';
-import { codigoSemilla, semillaDelDia } from './game/seed';
+import {
+  claveHoyLima,
+  codigoSemilla,
+  desplazarClave,
+  semillaDeClave,
+  semillaDelDia,
+  varianteReto,
+} from './game/seed';
+import { construirEnvioRanking } from './game/ranking';
+import {
+  enviarRanking,
+  guardarNombreRanking,
+  obtenerJugadorId,
+  obtenerNombreRanking,
+} from './services/rankingApi';
 import {
   aplicarSnapshot,
   rivalHudDesdeSnapshot,
@@ -37,7 +57,7 @@ import {
   type VersusRivalHud,
   type VersusSnapshot,
 } from './game/versus';
-import { isDogSkinUnlocked, type DogSkinId } from './game/skins';
+import { isDogSkinUnlocked, type DogSkinId, type ReticleSkinId } from './game/skins';
 import {
   playCatchSound,
   playDogBarkSound,
@@ -87,6 +107,9 @@ export default function App() {
   const [phase, setPhase] = useState<GamePhase>('welcome');
   const [showDebug, setShowDebug] = useState(false);
   const [showWorldDebug, setShowWorldDebug] = useState(false);
+  // Música chiptune del menú de bienvenida (solo memoria; OFF por defecto
+  // por la política anti-autoplay: se activa desde el gesto del botón 🎵).
+  const [welcomeMusic, setWelcomeMusic] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isAutoPaused, setIsAutoPaused] = useState(false);
   const [calibrationProgress, setCalibrationProgress] = useState(0);
@@ -155,6 +178,10 @@ export default function App() {
   const effectiveDogSkin: DogSkinId = isDogSkinUnlocked(settings.dogSkin, unlockedAchievementSet)
     ? settings.dogSkin
     : 'cobrizo';
+  // Mira efectiva (Fase 3): la de ajustes si ya es propia (clásica o comprada).
+  const effectiveReticleSkin: ReticleSkinId = esMiraPropia(progression, settings.reticleSkin)
+    ? settings.reticleSkin
+    : 'clasica';
   const [highlightEntryKey, setHighlightEntryKey] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>(() => {
     try {
@@ -164,6 +191,9 @@ export default function App() {
     }
   });
   const [isNewRecord, setIsNewRecord] = useState(false);
+  // Nombre visible en el ranking online (Fase 2), sincronizado con el que se
+  // guarda al entrar en el leaderboard local.
+  const [rankingNombre, setRankingNombre] = useState<string>(() => obtenerNombreRanking());
   const [roundBanner, setRoundBanner] = useState<RoundBanner | null>(null);
   const roundBannerKeyRef = useRef(0);
   const [gameState, dispatch] = useReducer(gameReducer, initialGameState);
@@ -177,6 +207,13 @@ export default function App() {
   // Refs para la pausa automática sin mano (Fase 8): último instante con mano
   // visible y espejo de pausa para leerlos desde intervalos/handlers.
   const lastHandSeenRef = useRef(performance.now());
+  // Ranking online (Fase 2): tiempo activo acumulado de la partida y marcas
+  // del instante en que se completaron las 3 metas del reto de hoy.
+  const tiempoActivoMsRef = useRef(0);
+  const tiempoFinalMetasRef = useRef<number | null>(null);
+  const puntosFinalMetasRef = useRef<number | null>(null);
+  const metasPartidaRef = useRef<Set<MetaDiaId>>(new Set());
+  const rankingEnviadoRef = useRef(false);
   const isPausedRef = useRef(false);
   const isAutoPausedRef = useRef(false);
   useEffect(() => {
@@ -189,10 +226,16 @@ export default function App() {
   // A dónde volver tras recalibrar: partida normal o práctica (Fase 6C).
   const afterCalibrationRef = useRef<'playing' | 'practice'>('playing');
   // Semilla pendiente (reto diario/código) que se aplicará al terminar la calibración.
-  const pendingSeedRef = useRef<{ seed: number | null; daily: boolean; versus: boolean }>({
+  const pendingSeedRef = useRef<{
+    seed: number | null;
+    daily: boolean;
+    versus: boolean;
+    dificultad: Difficulty | null;
+  }>({
     seed: null,
     daily: false,
     versus: false,
+    dificultad: null,
   });
 
   const isPointerMode = settings.controlMode === 'puntero';
@@ -267,7 +310,7 @@ export default function App() {
   // Empieza (o reinicia) la partida: limpia pausas/banner y da margen de tracking.
   // Con semilla (reto diario/código compartido) la secuencia de apariciones es determinista.
   const beginGame = useCallback(
-    (seed?: number | null, daily = false, versus = false) => {
+    (seed?: number | null, daily = false, versus = false, dificultadOverride?: Difficulty | null) => {
       const semilla = typeof seed === 'number' ? seed : null;
       setIsPaused(false);
       setIsAutoPaused(false);
@@ -276,9 +319,15 @@ export default function App() {
       setRoundBanner(null);
       setHighlightEntryKey(null);
       lastHandSeenRef.current = performance.now();
+      // Ranking online (Fase 2): cada partida mide su tiempo activo desde 0.
+      tiempoActivoMsRef.current = 0;
+      tiempoFinalMetasRef.current = null;
+      puntosFinalMetasRef.current = null;
+      metasPartidaRef.current = new Set();
+      rankingEnviadoRef.current = false;
       dispatch({
         type: 'START_GAME',
-        difficulty,
+        difficulty: dificultadOverride ?? difficulty,
         seed: semilla,
         daily: semilla !== null && daily,
         versus,
@@ -294,6 +343,11 @@ export default function App() {
     setIsAutoPaused(false);
     setRoundBanner(null);
     lastHandSeenRef.current = performance.now();
+    tiempoActivoMsRef.current = 0;
+    tiempoFinalMetasRef.current = null;
+    puntosFinalMetasRef.current = null;
+    metasPartidaRef.current = new Set();
+    rankingEnviadoRef.current = false;
     dispatch({ type: 'START_GAME', difficulty, practice: true });
     setPhase('practice');
   }, [difficulty]);
@@ -334,8 +388,8 @@ export default function App() {
       return;
     }
     const pendiente = pendingSeedRef.current;
-    pendingSeedRef.current = { seed: null, daily: false, versus: false };
-    beginGame(pendiente.seed, pendiente.daily, pendiente.versus);
+    pendingSeedRef.current = { seed: null, daily: false, versus: false, dificultad: null };
+    beginGame(pendiente.seed, pendiente.daily, pendiente.versus, pendiente.dificultad);
   }, [beginGame, beginPractice]);
 
   // Mano visible: refresca el temporizador y reanuda si fue pausa automática.
@@ -400,9 +454,52 @@ export default function App() {
   // y vida perdida/game over (el disparo suena en handleShoot).
   const prevGameStateRef = useRef(gameState);
   const ultimoOlfateoRef = useRef(0);
+  const ultimasMarcasRetoRef = useRef('');
+  // Ranking online (Fase 2): envía una sola vez el tiempo con el que se
+  // completaron las 3 metas del reto de hoy (solo si es el reto de hoy y el
+  // servidor está configurado; silencioso si no).
+  const intentarEnviarRanking = useCallback((estado: typeof gameState) => {
+    if (rankingEnviadoRef.current) return;
+    const tiempoMs = tiempoFinalMetasRef.current;
+    const puntos = puntosFinalMetasRef.current;
+    if (
+      !estado.daily ||
+      estado.seed == null ||
+      tiempoMs == null ||
+      puntos == null ||
+      metasPartidaRef.current.size < 3
+    ) {
+      return;
+    }
+    const dia = claveHoyLima();
+    if (semillaDeClave(dia) !== estado.seed) return;
+    rankingEnviadoRef.current = true;
+    const envio = construirEnvioRanking({
+      jugadorId: obtenerJugadorId(),
+      nombre: obtenerNombreRanking() || 'Jugador',
+      dia,
+      tiempoMs,
+      puntos,
+      metasCompletadas: metasPartidaRef.current.size,
+    });
+    if (envio) void enviarRanking(envio);
+  }, []);
   useEffect(() => {
     const prev = prevGameStateRef.current;
     const actual = gameState;
+    // Ranking online (Fase 2): metas alcanzadas EN ESTA partida (aunque ya
+    // estuvieran cumplidas hoy en una partida anterior); al completar la
+    // tercera se congela el tiempo activo y la puntuación de ese instante.
+    const evaluarMetasPartida = () => {
+      const objetivos = objetivosMetasDia(actual.difficulty);
+      if (actual.round >= objetivos.ronda) metasPartidaRef.current.add('ronda');
+      if (actual.hits >= objetivos.cacerias) metasPartidaRef.current.add('cacerias');
+      if (actual.score >= objetivos.puntos) metasPartidaRef.current.add('puntos');
+      if (metasPartidaRef.current.size >= 3 && tiempoFinalMetasRef.current == null) {
+        tiempoFinalMetasRef.current = tiempoActivoMsRef.current;
+        puntosFinalMetasRef.current = actual.score;
+      }
+    };
     if (prev.status === 'playing') {
       if (actual.hits > prev.hits) {
         playHitSound(isMuted, actual.streak);
@@ -477,10 +574,56 @@ export default function App() {
           });
         }
       }
+      // Metas del reto de hoy: se registran en vivo (con su fecha-hora, una
+      // sola vez) y se avisan en partida cuando se cumplen por primera vez.
+      if (actual.status === 'playing' && actual.daily && actual.seed != null) {
+        evaluarMetasPartida();
+        const claveHoy = claveHoyLima();
+        if (semillaDeClave(claveHoy) === actual.seed) {
+          const claveMarcas = `${actual.hits}|${actual.score}|${actual.round}|${actual.goldenHits}`;
+          if (claveMarcas !== ultimasMarcasRetoRef.current) {
+            ultimasMarcasRetoRef.current = claveMarcas;
+            const avance = registrarAvanceDia(claveHoy, actual.difficulty, {
+              ronda: actual.round,
+              cacerias: actual.hits,
+              puntuacion: actual.score,
+              doradas: actual.goldenHits,
+            });
+            if (avance.nuevasMetas.length > 0) {
+              setProgression(avance.state);
+              const objetivos = objetivosMetasDia(actual.difficulty);
+              const etiquetas: Record<MetaDiaId, string> = {
+                ronda: `Llegar a la ronda ${objetivos.ronda}`,
+                cacerias: `Cazar ${objetivos.cacerias} aves`,
+                puntos: `Lograr ${objetivos.puntos} pts`,
+              };
+              roundBannerKeyRef.current += 1;
+              setRoundBanner({
+                text: `🏅 ¡Meta cumplida! ${avance.nuevasMetas.map((id) => etiquetas[id]).join(' · ')}${avance.monedasGanadas > 0 ? ` · +🪙${avance.monedasGanadas}` : ''}`,
+                kind: 'success',
+                key: roundBannerKeyRef.current,
+              });
+              playRoundClearSound(isMuted);
+              vibrar([60, 40, 60]);
+            }
+          }
+        }
+      }
       if (prev.status === 'playing' && actual.status === 'gameover') {
         const resultado = saveHighscore(actual.score, actual.round);
         setHighscore(resultado.highscore);
         setIsNewRecord(resultado.isRecord);
+        // Clave del reto diario (días en America/Lima) para ligarlo a las
+        // metas del día: se busca entre los últimos 30 días de Lima.
+        const retoClave = ((): string | null => {
+          if (!actual.daily) return null;
+          const hoy = claveHoyLima();
+          for (let i = 0; i < 30; i++) {
+            const clave = desplazarClave(hoy, -i);
+            if (semillaDeClave(clave) === actual.seed) return clave;
+          }
+          return null;
+        })();
         const resultadoProgreso = recordRun({
           hunts: actual.hits,
           goldenHunts: actual.goldenHits,
@@ -491,13 +634,18 @@ export default function App() {
           protectedHits: actual.protectedHits,
           bestStreak: actual.bestStreak,
           daily: actual.daily,
+          retoClave,
         });
         setProgression(resultadoProgreso.state);
         setNewlyUnlocked(resultadoProgreso.newlyUnlocked);
+        // Ranking online: si las marcas finales cierran la tercera meta en
+        // este mismo tick, el tiempo se congela ahora; luego se envía.
+        evaluarMetasPartida();
+        intentarEnviarRanking(actual);
       }
     }
     prevGameStateRef.current = actual;
-  }, [gameState, isMuted]);
+  }, [gameState, isMuted, intentarEnviarRanking]);
 
   // Música de fondo: suena durante la partida (sin pausa ni mute) y la
   // intensidad/tempo crecen con la ronda (`musicParamsForRound` en sound.ts).
@@ -505,6 +653,13 @@ export default function App() {
     const activa = gameState.status === 'playing' && !isPaused && !isAutoPaused && !isMuted;
     setBackgroundMusic(activa, gameState.round);
   }, [gameState.status, gameState.round, isMuted, isPaused, isAutoPaused]);
+  // Música del menú: DEBE declararse después del efecto de partida para
+  // ejecutarse el último en welcome (el de partida la para al no estar
+  // jugando). Al salir de welcome no para nada: la partida toma el relevo.
+  useEffect(() => {
+    if (phase !== 'welcome') return;
+    setBackgroundMusic(welcomeMusic && !isMuted, 1);
+  }, [phase, welcomeMusic, isMuted]);
   useEffect(() => () => stopBackgroundMusic(), []);
 
   // El banner de ronda se apaga solo tras su animación.
@@ -515,6 +670,24 @@ export default function App() {
     const temporizador = window.setTimeout(() => setRoundBanner(null), 1800);
     return () => window.clearTimeout(temporizador);
   }, [roundBanner]);
+
+  // Ranking online (Fase 2): acumula el tiempo ACTIVo de juego; las pausas
+  // (manual, automática sin mano o ajustes abiertos) no cuentan.
+  useEffect(() => {
+    if (
+      phase !== 'playing' ||
+      gameState.status !== 'playing' ||
+      isPaused ||
+      isAutoPaused ||
+      showSettings
+    ) {
+      return;
+    }
+    const intervalo = window.setInterval(() => {
+      tiempoActivoMsRef.current += 100;
+    }, 100);
+    return () => window.clearInterval(intervalo);
+  }, [phase, gameState.status, isPaused, isAutoPaused, showSettings]);
 
   // Loop del motor: delta-time en segundos; parado si hay pausa, ajustes abiertos o no se juega.
   const isGameRunning =
@@ -574,47 +747,61 @@ export default function App() {
     }
     const ok = await start();
     if (ok) {
-      pendingSeedRef.current = { seed: null, daily: false, versus: false };
+      pendingSeedRef.current = { seed: null, daily: false, versus: false, dificultad: null };
       lastHandSeenRef.current = performance.now();
       afterCalibrationRef.current = 'playing';
       calibrationStartRef.current = 0;
       calibrationSamplesRef.current = [];
       setCalibrationProgress(0);
       setPhase('calibration');
+    } else {
+      // Sin cámara disponible: jugar con ratón/táctil en vez de no hacer nada.
+      updateSettings({ controlMode: 'puntero' });
+      beginGame();
     }
-  }, [start, isPointerMode, beginGame]);
+  }, [start, isPointerMode, beginGame, updateSettings]);
 
   // Partida con semilla (reto diario o código compartido): calibra igual que
   // la normal y aplica la semilla al empezar (startAfterCalibration).
   const beginSeededPlay = useCallback(
     async (seed: number, daily: boolean, versus = false) => {
       precargarAudio();
+      // Cada reto (diario o por código) trae su propia dificultad, derivada
+      // de su semilla: así no son todos iguales y ambos jugadores coinciden.
+      const dificultad = varianteReto(seed).dificultad;
       if (isPointerMode) {
-        beginGame(seed, daily, versus);
+        beginGame(seed, daily, versus, dificultad);
         return;
       }
       const ok = await start();
       if (ok) {
-        pendingSeedRef.current = { seed, daily, versus };
+        pendingSeedRef.current = { seed, daily, versus, dificultad };
         lastHandSeenRef.current = performance.now();
         afterCalibrationRef.current = 'playing';
         calibrationStartRef.current = 0;
         calibrationSamplesRef.current = [];
         setCalibrationProgress(0);
         setPhase('calibration');
+      } else {
+        // Sin cámara disponible: jugar el reto con ratón/táctil.
+        updateSettings({ controlMode: 'puntero' });
+        beginGame(seed, daily, versus, dificultad);
       }
     },
-    [start, isPointerMode, beginGame],
+    [start, isPointerMode, beginGame, updateSettings],
   );
   const handleDailyPlay = useCallback(() => {
     void beginSeededPlay(semillaDelDia(new Date()), true);
   }, [beginSeededPlay]);
   const handleSeedPlay = useCallback(
-    (seed: number) => {
-      void beginSeededPlay(seed, false);
+    (seed: number, diaria = false) => {
+      void beginSeededPlay(seed, diaria);
     },
     [beginSeededPlay],
   );
+  const handleSetRetoActivo = useCallback((clave: string | null) => {
+    setProgression(setRetoActivo(clave));
+  }, []);
 
   // --- Modo versus 1vs1 a distancia: salas por código (PeerJS/WebRTC) ---
   const [showVersusLobby, setShowVersusLobby] = useState(false);
@@ -761,8 +948,12 @@ export default function App() {
     const ok = await start();
     if (ok) {
       beginPractice();
+    } else {
+      // Sin cámara disponible: practicar con ratón/táctil.
+      updateSettings({ controlMode: 'puntero' });
+      beginPractice();
     }
-  }, [start, beginPractice, isPointerMode]);
+  }, [start, beginPractice, isPointerMode, updateSettings]);
 
   // Recalibrar desde el panel (solo con la cámara activa, en partida o práctica).
   const handleRecalibrate = useCallback(() => {
@@ -780,6 +971,9 @@ export default function App() {
   }, [phase]);
 
   const handleStopCamera = useCallback(() => {
+    // Ranking online: si ya completó las 3 metas, el tiempo se envía
+    // también al abandonar (no hace falta terminar la partida).
+    intentarEnviarRanking(gameStateRef.current);
     if (versusActivoRef.current) {
       versusSend({ type: 'leave' });
       versusClose();
@@ -795,7 +989,7 @@ export default function App() {
     setCalibrationProgress(0);
     calibrationStartRef.current = 0;
     setPhase('welcome');
-  }, [stop, versusSend, versusClose]);
+  }, [stop, versusSend, versusClose, intentarEnviarRanking]);
 
   const handleTogglePause = useCallback(() => {
     if (isPaused) {
@@ -826,6 +1020,8 @@ export default function App() {
     setHighlightEntryKey(
       `${resultado.entry.name}|${resultado.entry.score}|${resultado.entry.date}`,
     );
+    // El mismo nombre vale para el ranking online (si está configurado).
+    setRankingNombre(guardarNombreRanking(resultado.entry.name));
   }, []);
 
   // HUD memoizado (Fase 8): solo cambia cuando cambian sus valores visibles
@@ -866,16 +1062,26 @@ export default function App() {
     ],
   );
 
-  const calibrationSummary =
-    settings.calibratedAt === null
-      ? null
-      : `🎚 Calibración guardada · sensibilidad ×${settings.recoilSensitivity.toFixed(2)} · ${settings.thumbReliable ? 'pulgar fiable' : 'gatillo por proximidad al índice'}${settings.gatilloFar !== null ? ' · gatillo calibrado a tu mano' : ''}`;
   const openSettings = () => setShowSettings(true);
+  // Comprar una mira con monedas (Fase 3): si la compra sale, queda puesta.
+  const handleBuyReticleSkin = useCallback(
+    (id: ReticleSkinId) => {
+      const resultado = comprarMira(id);
+      setProgression(resultado.state);
+      if (resultado.comprada) {
+        updateSettings({ reticleSkin: id });
+      }
+    },
+    [updateSettings],
+  );
   const settingsPanel = showSettings ? (
     <SettingsPanel
       settings={settings}
       onChange={updateSettings}
       onClose={() => setShowSettings(false)}
+      monedas={progression.monedas ?? 0}
+      mirasCompradas={progression.mirasCompradas ?? []}
+      onBuyReticleSkin={handleBuyReticleSkin}
       onRecalibrate={
         (phase === 'playing' || phase === 'practice') && !isPointerMode
           ? handleRecalibrate
@@ -908,7 +1114,7 @@ export default function App() {
             }
             onRematch={versusActivo ? handleVersusRetry : undefined}
             onSaveScore={handleSaveScore}
-            onRetry={() => beginGame(gameState.seed, gameState.daily)}
+            onRetry={() => beginGame(gameState.seed, gameState.daily, gameState.versus, gameState.difficulty)}
             onHome={handleStopCamera}
           />
           {settingsPanel}
@@ -951,7 +1157,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onOpenSettings={openSettings}
           practice={phase === 'practice'}
-          reticleSkin={settings.reticleSkin}
+          reticleSkin={effectiveReticleSkin}
           dogSkin={effectiveDogSkin}
           pointerMode={isPointerMode}
           onPointerShoot={handlePointerShoot}
@@ -984,7 +1190,7 @@ export default function App() {
           }
           onRematch={versusActivo ? handleVersusRetry : undefined}
           onSaveScore={handleSaveScore}
-          onRetry={() => beginGame(gameState.seed, gameState.daily)}
+          onRetry={() => beginGame(gameState.seed, gameState.daily, gameState.versus, gameState.difficulty)}
           onHome={handleStopCamera}
         />
         {settingsPanel}
@@ -1019,7 +1225,7 @@ export default function App() {
         onPlay={handlePlay}
         onPractice={handlePractice}
         onOpenSettings={openSettings}
-        calibrationSummary={calibrationSummary}
+        onOpenVersus={() => setShowVersusLobby(true)}
         isRequesting={isRequesting}
         error={error}
         highscore={highscore}
@@ -1030,16 +1236,22 @@ export default function App() {
         onSeedPlay={handleSeedPlay}
         codigoDiario={codigoSemilla(semillaDelDia(new Date()))}
         logrosDesbloqueados={unlockedAchievementIds}
+        retosCompletados={progression.retosCompletados}
+        retosProgreso={progression.retosProgreso ?? {}}
+        retoActivoClave={progression.retoActivoClave ?? null}
+        onSetRetoActivo={handleSetRetoActivo}
+        rankingNombre={rankingNombre}
+        monedas={progression.monedas ?? 0}
+        onRankingNombreChange={(nombre) => setRankingNombre(guardarNombreRanking(nombre))}
+        statsProgreso={progression.stats}
         controlMode={settings.controlMode}
         onControlModeChange={(mode) => updateSettings({ controlMode: mode })}
+        musicOn={welcomeMusic}
+        onToggleMusic={() => {
+          precargarAudio(); // dentro del gesto (política anti-autoplay)
+          setWelcomeMusic((v) => !v);
+        }}
       />
-      <button
-        type="button"
-        onClick={() => setShowVersusLobby(true)}
-        className="font-pixel fixed right-4 bottom-4 z-40 cursor-pointer rounded-full bg-purple-600 px-5 py-3 text-sm font-black text-white shadow-lg ring-2 ring-white/40 transition hover:bg-purple-500 focus-visible:ring-4 focus-visible:ring-amber-200/90 focus-visible:outline-none"
-      >
-        ⚔️ 1 VS 1
-      </button>
       {showVersusLobby && (
         <VersusLobby
           status={versusStatus}

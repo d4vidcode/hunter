@@ -228,6 +228,28 @@ npx vite build --base=/<nombre-del-repo>/
 # publica el contenido de dist/ en la rama gh-pages
 ```
 
+## Jugar sin conexión (PWA)
+
+Hunter es instalable y funciona offline (salvo el versus 1vs1, que necesita internet):
+
+1. Sirve la versión compilada (`npm run build && npm run preview`, o el despliegue en
+   Vercel/Netlify) y ábrela **una vez online** en el navegador (HTTPS o `localhost`).
+2. El service worker (`public/sw.js`) precachea la app completa al instalarse (HTML,
+   JS/CSS, fuentes autohospedadas en `public/fonts/`, iconos y manifiesto; la lista la
+   genera `scripts/gen-sw.mjs` durante el build). La primera vez que usas la **cámara**
+   también se cachean en runtime el modelo y el WASM de MediaPipe (~36 MB).
+3. A partir de ahí puedes abrir la app instalada (o recargar) **sin conexión** y jugar:
+   modo cámara/puntero, práctica, reto diario, logros y récords locales.
+
+Notas:
+
+- En `npm run dev` el service worker no se registra (cachearía el HMR en caliente);
+  usa `npm run preview` para probar el modo offline.
+- Cada build genera un nombre de caché nuevo (`hunter-<hash>`), así que las
+  actualizaciones no sirven archivos viejos.
+- Asume despliegue en la raíz del dominio (`/`); bajo un subdirectorio (GitHub Pages)
+  el juego online funciona, pero el precacheo del SW no aplica.
+
 ## Solución de problemas
 
 | Síntoma                                       | Causa probable / solución                                                                                                |
@@ -250,6 +272,6 @@ leaderboard local y tus ajustes en el `localStorage` de tu propio navegador (cla
 
 - [ ] Modo de fondo con ratón/táctil para dispositivos sin cámara.
 - [ ] Más configuración en caliente desde el panel (munición, tiempo de ronda, velocidad…).
-- [ ] PWA instalable y funcionamiento offline (caché de modelo/WASM).
+- [x] PWA instalable y funcionamiento offline (caché de modelo/WASM).
 - [ ] Internacionalización (i18n) y auditoría de accesibilidad (contraste, navegación por teclado).
 - [ ] Despliegue público del juego enlazado desde este repo.

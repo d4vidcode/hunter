@@ -546,7 +546,7 @@ export function GameStage({
           className="round-banner-animation pointer-events-none absolute inset-x-0 top-[28%] z-20 flex justify-center px-6"
         >
           <p
-            className={`rounded-3xl px-6 py-3 text-center text-3xl font-black tracking-wide shadow-2xl sm:px-10 sm:py-4 sm:text-7xl ${
+            className={`rounded-2xl px-4 py-2 text-center text-2xl font-black tracking-wide shadow-2xl sm:rounded-3xl sm:px-10 sm:py-4 sm:text-7xl ${
               roundBanner.kind === 'perfect'
                 ? 'bg-emerald-400 text-emerald-950'
                 : roundBanner.kind === 'fail'
@@ -562,7 +562,7 @@ export function GameStage({
       {practice && (
         <p
           role="status"
-          className="pointer-events-none absolute inset-x-0 bottom-16 z-10 text-center text-xs font-black tracking-widest text-amber-300 uppercase drop-shadow-lg sm:bottom-20 sm:text-sm"
+          className="pointer-events-none absolute inset-x-0 bottom-14 z-10 text-center text-[10px] font-black tracking-widest text-amber-300 uppercase drop-shadow-lg sm:bottom-20 sm:text-sm"
         >
           🎯 Práctica · sin rondas ni vidas · S = ajustes
         </p>
@@ -573,8 +573,8 @@ export function GameStage({
           role="status"
           className="absolute inset-0 z-10 flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="flex max-h-full flex-col items-center overflow-y-auto rounded-3xl bg-black/75 px-8 py-6 text-center shadow-2xl">
-            <p className="text-4xl font-black tracking-widest text-white">
+          <div className="flex max-h-full flex-col items-center overflow-y-auto rounded-3xl bg-black/75 px-5 py-4 text-center shadow-2xl sm:px-8 sm:py-6">
+            <p className="text-3xl font-black tracking-widest text-white sm:text-4xl">
               {isAutoPaused ? 'PAUSA AUTOMÁTICA' : 'PAUSA'}
             </p>
             {isAutoPaused && (
@@ -592,11 +592,11 @@ export function GameStage({
                 ? 'Apunta con el ratón o arrastrando el dedo y dispara con clic, al soltar o con la barra espaciadora.'
                 : 'Índice y anular extendidos apuntan; dispara acercando el pulgar al índice. Mover o retroceder la mano no dispara.'}
             </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <div className="mt-4 flex flex-wrap justify-center gap-2 sm:mt-5 sm:gap-3">
               <button
                 type="button"
                 onClick={onTogglePause}
-                className="cursor-pointer rounded-full bg-amber-400 px-6 py-2.5 font-black text-amber-950 shadow-lg transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200"
+                className="cursor-pointer rounded-full bg-amber-400 px-5 py-2 text-sm font-black text-amber-950 shadow-lg transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200 sm:px-6 sm:py-2.5 sm:text-base"
               >
                 ▶ Reanudar
               </button>
@@ -604,7 +604,7 @@ export function GameStage({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="cursor-pointer rounded-full bg-white/15 px-5 py-2.5 font-bold text-white ring-1 ring-white/40 transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200"
+                  className="cursor-pointer rounded-full bg-white/15 px-4 py-2 text-sm font-bold text-white ring-1 ring-white/40 transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200 sm:px-5 sm:py-2.5 sm:text-base"
                 >
                   ⚙ Ajustes (S)
                 </button>
@@ -612,7 +612,7 @@ export function GameStage({
               <button
                 type="button"
                 onClick={onStopCamera}
-                className="cursor-pointer rounded-full bg-red-600 px-5 py-2.5 font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300"
+                className="cursor-pointer rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300 sm:px-5 sm:py-2.5 sm:text-base"
               >
                 Salir
               </button>
@@ -621,7 +621,7 @@ export function GameStage({
         </div>
       )}
 
-      <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between px-3 py-2 sm:px-6 sm:py-4">
+      <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between px-2 py-1.5 sm:px-6 sm:py-4">
         <div className="flex flex-col items-start gap-2">
           {showDebug && (
             <div className="w-64 space-y-2 rounded-2xl bg-black/60 px-4 py-3 font-mono text-xs text-lime-300 backdrop-blur-sm">
@@ -666,7 +666,7 @@ export function GameStage({
           )}
           <p
             role="status"
-            className="flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"
+            className="flex items-center gap-1.5 rounded-full bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm sm:gap-2 sm:bg-black/50 sm:px-4 sm:py-2 sm:text-sm"
           >
             <span
               aria-hidden="true"
@@ -680,7 +680,7 @@ export function GameStage({
               onClick={onToggleDebug}
               aria-pressed={showDebug}
               aria-label={showDebug ? 'Ocultar depuración' : 'Mostrar depuración (tecla D)'}
-              className={`cursor-pointer rounded-full px-2.5 py-1 text-xs font-bold shadow-lg backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-3 sm:py-1.5 ${
+              className={`cursor-pointer rounded-full px-2 py-0.5 text-[11px] font-bold shadow-lg backdrop-blur-sm transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-3 sm:py-1.5 sm:text-xs ${
                 showDebug
                   ? 'bg-amber-400 text-amber-950 hover:bg-amber-300'
                   : 'bg-black/50 text-white hover:bg-black/70'
@@ -697,7 +697,7 @@ export function GameStage({
               type="button"
               onClick={onOpenSettings}
               aria-label="Abrir ajustes (tecla S)"
-              className="cursor-pointer rounded-full bg-white px-3.5 py-2 text-base font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-5 sm:py-2.5 sm:text-sm"
+              className="cursor-pointer rounded-full bg-white px-3 py-1.5 text-base font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-5 sm:py-2.5 sm:text-sm"
             >
               ⚙<span className="hidden sm:inline"> Ajustes</span>
             </button>
@@ -707,7 +707,7 @@ export function GameStage({
             onClick={onToggleMute}
             aria-pressed={isMuted}
             aria-label={isMuted ? 'Activar sonido' : 'Silenciar sonido'}
-            className="cursor-pointer rounded-full bg-white px-3.5 py-2 text-base font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-5 sm:py-2.5 sm:text-sm"
+            className="cursor-pointer rounded-full bg-white px-3 py-1.5 text-base font-bold text-neutral-900 shadow-lg transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 sm:px-5 sm:py-2.5 sm:text-sm"
           >
             {isMuted ? '🔇' : '🔊'}
             <span className="hidden sm:inline"> {isMuted ? 'Sonido' : 'Silencio'}</span>
@@ -717,7 +717,7 @@ export function GameStage({
             onClick={onTogglePause}
             aria-pressed={isPaused}
             aria-label={isPaused ? 'Reanudar partida' : 'Pausar partida'}
-            className="cursor-pointer rounded-full bg-amber-400 px-3.5 py-2 text-base font-bold text-amber-950 shadow-lg transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200 sm:px-5 sm:py-2.5 sm:text-sm"
+            className="cursor-pointer rounded-full bg-amber-400 px-3 py-1.5 text-base font-bold text-amber-950 shadow-lg transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200 sm:px-5 sm:py-2.5 sm:text-sm"
           >
             {isPaused ? '▶' : '⏸'}
             <span className="hidden sm:inline"> {isPaused ? 'Reanudar' : 'Pausar'}</span>
@@ -726,7 +726,7 @@ export function GameStage({
             type="button"
             onClick={onStopCamera}
             aria-label={pointerMode ? 'Salir al inicio' : 'Detener la cámara y salir al inicio'}
-            className="cursor-pointer rounded-full bg-red-600 px-3.5 py-2 text-base font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300 sm:px-5 sm:py-2.5 sm:text-sm"
+            className="cursor-pointer rounded-full bg-red-600 px-3 py-1.5 text-base font-bold text-white shadow-lg transition hover:bg-red-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-300 sm:px-5 sm:py-2.5 sm:text-sm"
           >
             ✕<span className="hidden sm:inline"> {pointerMode ? 'Salir' : 'Detener cámara'}</span>
           </button>
