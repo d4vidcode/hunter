@@ -5,5 +5,4 @@ compatibility_date = "2024-11-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "hunter-ranking"
-# Sustituir por el id real tras `npx wrangler d1 create hunter-ranking`
-database_id = "REEMPLAZAR_TRAS_WRANGLER_D1_CREATE"
+database_id = "7e0b0567-dac7-484e-8b13-144db7088968"
