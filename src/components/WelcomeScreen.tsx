@@ -127,7 +127,7 @@ const SUPERFICIE =
 const PULSABLE =
   'border-4 border-black transition-[transform,box-shadow,filter] duration-75 hover:brightness-110 active:translate-y-1 active:shadow-none';
 
-const BOTON_SUAVE = `inline-flex cursor-pointer items-center justify-center gap-2 bg-[#233A63] px-5 py-3 text-xl text-white shadow-[0_4px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 ${PULSABLE} ${FOCO}`;
+const BOTON_SUAVE = `inline-flex cursor-pointer items-center justify-center gap-2 bg-[#233A63] px-4 py-2.5 text-lg sm:text-xl text-white shadow-[0_4px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 ${PULSABLE} ${FOCO}`;
 
 /** Entrada escalonada por pasos, como un sprite. */
 const ANIMACIONES_CSS = `
@@ -244,7 +244,7 @@ function ToolbarButton({
       aria-pressed={pressed}
       aria-label={label}
       title={label}
-      className={`flex h-11 min-w-11 cursor-pointer items-center justify-center gap-2 px-3.5 text-xl transition hover:bg-white/10 ${FOCO} ${
+      className={`flex h-10 min-w-10 cursor-pointer items-center justify-center gap-2 px-3 text-lg sm:text-xl transition hover:bg-white/10 ${FOCO} ${
         pressed === false ? 'text-white/45' : 'text-white'
       }`}
     >
@@ -373,8 +373,8 @@ function ScoreList({
             highlightScore === entry.score ? 'bg-[#FACC15]/15' : ''
           }`}
         >
-          <span
-            className={`w-10 shrink-0 text-3xl ${
+                                <span
+                                  className={`w-8 shrink-0 text-2xl sm:text-3xl ${
               ['text-[#FACC15]', 'text-[#4DD6E8]', 'text-[#F0506E]'][i] ?? 'text-white/55'
             }`}
           >
@@ -923,7 +923,7 @@ export function WelcomeScreen({
                 onClick={conClic(onPlay)}
                 disabled={isRequesting}
                 style={FONT_DISPLAY}
-                className={`shrink-0 cursor-pointer bg-[#FACC15] py-5 font-bold whitespace-nowrap text-[#0F172A] [@media(max-height:760px)]:py-3 shadow-[inset_0_-6px_0_#CA8A04,0_6px_0_#000] disabled:cursor-wait disabled:opacity-60 sm:min-w-64 ${error || isRequesting ? 'px-8 text-2xl sm:text-3xl' : 'px-12 text-3xl sm:text-4xl'} ${PULSABLE} ${FOCO}`}
+                className={`shrink-0 cursor-pointer bg-[#FACC15] py-3 sm:py-5 font-bold whitespace-nowrap text-[#0F172A] [@media(max-height:760px)]:py-3 shadow-[inset_0_-6px_0_#CA8A04,0_6px_0_#000] disabled:cursor-wait disabled:opacity-60 sm:min-w-64 ${error || isRequesting ? 'px-6 text-2xl' : 'px-8 text-3xl sm:text-4xl'} ${PULSABLE} ${FOCO}`}
               >
                 {isRequesting ? 'CARGANDO…' : error ? 'REINTENTAR' : '▶ JUGAR'}
               </button>
@@ -933,7 +933,7 @@ export function WelcomeScreen({
                     type="button"
                     onClick={conClic(onOpenVersus)}
                     style={FONT_DISPLAY}
-                    className={`cursor-pointer flex-1 bg-[#9810FA] px-12 py-5 text-3xl font-bold text-white sm:text-4xl shadow-[inset_0_-6px_0_#6D28D9,0_6px_0_#000] ${PULSABLE} ${FOCO}`}
+                    className={`cursor-pointer flex-1 bg-[#9810FA] px-6 py-3 sm:py-5 text-2xl sm:text-3xl font-bold text-white shadow-[inset_0_-6px_0_#6D28D9,0_6px_0_#000] ${PULSABLE} ${FOCO}`}
                   >
                     ⚔️ 1VS1
                   </button>
@@ -943,7 +943,7 @@ export function WelcomeScreen({
                   onClick={conClic(onPractice)}
                   disabled={isRequesting}
                   style={FONT_DISPLAY}
-                  className={`cursor-pointer flex-1 bg-[#233A63] px-12 py-5 text-3xl font-bold text-white shadow-[inset_0_-6px_0_#16294A,0_6px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 sm:text-4xl ${PULSABLE} ${FOCO}`}
+                  className={`cursor-pointer flex-1 bg-[#233A63] px-6 py-3 sm:py-5 text-2xl sm:text-3xl font-bold text-white shadow-[inset_0_-6px_0_#16294A,0_6px_0_#000] disabled:cursor-not-allowed disabled:opacity-40 ${PULSABLE} ${FOCO}`}
                 >
                   🎯 Práctica
                 </button>
@@ -954,7 +954,7 @@ export function WelcomeScreen({
               aria-haspopup="dialog"
               onClick={conClic(abrirRetoHoy)}
               style={FONT_DISPLAY}
-              className={`mt-3 w-full max-w-sm shrink-0 cursor-pointer border-4 border-black bg-[#14233F]/95 px-4 py-4 text-xl leading-tight font-bold break-words text-white shadow-[inset_0_-6px_0_#0B1526,0_6px_0_#000] sm:max-w-xl sm:px-6 sm:text-3xl [@media(max-height:760px)]:py-2.5 ${PULSABLE} ${FOCO}`}
+              className={`mt-3 w-full max-w-sm shrink-0 cursor-pointer border-4 border-black bg-[#14233F]/95 px-3 py-3 text-lg leading-tight font-bold break-words text-white shadow-[inset_0_-6px_0_#0B1526,0_6px_0_#000] sm:max-w-xl sm:px-6 sm:text-xl sm:py-4 [@media(max-height:760px)]:py-2.5 ${PULSABLE} ${FOCO}`}
             >
               📅 RETO DE HOY{' '}
               <span style={FONT_DISPLAY} className="whitespace-nowrap text-[#5FD068]">
@@ -973,7 +973,7 @@ export function WelcomeScreen({
 
           {/* ===== Ajustes de la partida ===== */}
           <div
-            className={`${SUPERFICIE} mx-auto grid w-full max-w-3xl gap-3 p-3 sm:gap-5 sm:p-5 md:grid-cols-2`}
+            className={`${SUPERFICIE} mx-auto grid w-full max-w-3xl gap-3 p-2 sm:gap-5 sm:p-5 md:grid-cols-2`}
           >
             <Segmented<ControlMode>
               label="Control"
@@ -1013,10 +1013,10 @@ export function WelcomeScreen({
                 onClick={conClic(() => setPanel(acceso.id))}
                 className={`${BOTON_SUAVE} min-w-0 flex-col !gap-0.5 !px-1 !py-2 [@media(max-height:760px)]:!py-1`}
               >
-                <span aria-hidden="true" className="text-3xl">
+                <span aria-hidden="true" className="text-2xl sm:text-3xl">
                   {acceso.icono}
                 </span>
-                <span className="text-lg leading-tight sm:text-2xl">{acceso.titulo}</span>
+                <span className="text-base leading-tight sm:text-lg">{acceso.titulo}</span>
                 <span className="hidden text-lg text-white/60 sm:block">{acceso.dato}</span>
               </button>
             ))}
@@ -1040,7 +1040,7 @@ export function WelcomeScreen({
               <li key={paso.titulo} className="flex items-start gap-3">
                 <span
                   style={FONT_DISPLAY}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center border-4 border-black bg-[#22D3EE] text-xl font-bold text-[#083344]"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center border-4 border-black bg-[#22D3EE] text-lg sm:text-xl font-bold text-[#083344]"
                 >
                   {i + 1}
                 </span>
@@ -1048,14 +1048,14 @@ export function WelcomeScreen({
                   <span style={FONT_DISPLAY} className="block text-base text-[#FACC15]">
                     {paso.titulo}
                   </span>
-                  <span className="mt-1 block text-2xl leading-snug text-white/85">
+                  <span className="mt-1 block text-xl sm:text-2xl leading-snug text-white/85">
                     {paso.texto}
                   </span>
                 </span>
               </li>
             ))}
           </ol>
-          <div className="mt-5 grid gap-3 text-2xl">
+          <div className="mt-4 grid gap-2 text-xl">
             <span className="border-4 border-black bg-[#5FD068] px-3 py-2 text-[#0B2410]">
               ✅ Patos y palomas suman puntos
             </span>
@@ -1063,7 +1063,7 @@ export function WelcomeScreen({
               ❌ Aves protegidas restan 200
             </span>
           </div>
-          <ul className="space-y-2 pt-5 text-xl leading-snug text-white/75">
+          <ul className="space-y-2 pt-3 text-lg sm:text-xl leading-snug text-white/75">
             <li>🔥 Encadena aciertos para bonus de racha</li>
             <li>💨 El viento empuja a las aves</li>
             <li>🕊️ Cuidado con bandadas y aves evasivas</li>
@@ -1079,7 +1079,7 @@ export function WelcomeScreen({
           {leaderboard.length > 0 ? (
             <ScoreList entries={leaderboard.slice(0, 100)} highlightScore={record} />
           ) : (
-            <p className="py-8 text-center text-2xl text-white/70">
+            <p className="py-6 text-center text-xl sm:text-2xl text-white/70">
               {record
                 ? `Tu récord: ${record} puntos, ronda ${highscore.ronda}`
                 : 'Aún no hay puntuaciones. Juega una partida para estrenar la tabla.'}
@@ -1204,7 +1204,7 @@ export function WelcomeScreen({
                   {leaderboard.length > 0 ? (
                     <ScoreList entries={leaderboard.slice(0, 100)} highlightScore={record} />
                   ) : (
-                    <p className="py-6 text-center text-xl text-white/60">
+                    <p className="py-3 text-center text-lg sm:text-xl text-white/60">
                       Sin récords aún. Juega una partida y guarda tu nombre.
                     </p>
                   )}
@@ -1232,14 +1232,14 @@ export function WelcomeScreen({
                       placeholder="Tu nombre (máx. 12)"
                       maxLength={RANKING_NOMBRE_MAX}
                       autoComplete="nickname"
-                      className={`min-w-0 flex-1 border-4 border-black bg-[#0A1222] px-3.5 py-2.5 text-xl text-white placeholder:text-white/35 ${FOCO}`}
+                      className={`min-w-0 flex-1 border-4 border-black bg-[#0A1222] px-3 py-2 text-lg sm:text-xl text-white placeholder:text-white/35 ${FOCO}`}
                     />
                     <button type="submit" className={BOTON_SUAVE}>
                       Guardar
                     </button>
                   </form>
                   {rankingCargando && (
-                    <p className="py-6 text-center text-xl text-white/70">
+                    <p className="py-3 text-center text-lg sm:text-xl text-white/70">
                       Cargando ranking online…
                     </p>
                   )}
@@ -1256,7 +1256,7 @@ export function WelcomeScreen({
                           return (
                             <li
                               key={`${entrada.jugadorId}-${entrada.tiempoMs}`}
-                              className={`flex items-center gap-3 px-2 py-3 text-xl ${
+                              className={`flex items-center gap-3 px-2 py-2.5 text-lg sm:text-xl ${
                                 esPropia ? 'bg-[#FACC15]/15' : ''
                               }`}
                             >
@@ -1295,7 +1295,7 @@ export function WelcomeScreen({
                     </>
                   )}
                   {!rankingCargando && !rankingError && rankingOnline?.top.length === 0 && (
-                    <p className="py-6 text-center text-xl text-white/60">
+                    <p className="py-3 text-center text-lg sm:text-xl text-white/60">
                       Aún sin tiempos online hoy. Completa las 3 metas del reto de hoy para
                       estrenar la tabla.
                     </p>
@@ -1325,8 +1325,8 @@ export function WelcomeScreen({
               </>
             )}
           </p>
-          <p className="mb-3 border-4 border-black bg-[#0A1222] py-4 text-center">
-            <code style={FONT_DISPLAY} className="select-all text-2xl font-bold text-[#5FD068]">
+          <p className="mb-3 border-4 border-black bg-[#0A1222] py-3 text-center">
+            <code style={FONT_DISPLAY} className="select-all text-xl sm:text-2xl font-bold text-[#5FD068]">
               {retoActivo && !retoActivo.esHoy ? retoActivo.codigo : codigoDiario}
             </code>
           </p>
@@ -1335,7 +1335,7 @@ export function WelcomeScreen({
               ? 'Este es el código del día seteado: sus logros a cumplir son los que se muestran abajo. Setea otro día para ver los suyos.'
               : 'Este es el código del reto de hoy: la partida del día, con las mismas aves para todos. Abajo tienes los retos de los días anteriores.'}
           </p>
-          <h3 style={FONT_DISPLAY} className="mb-1 text-xl text-[#FACC15]">
+          <h3 style={FONT_DISPLAY} className="mb-1 text-lg sm:text-xl text-[#FACC15]">
             Retos diarios
           </h3>
           <p className="mb-3 text-lg text-white/70">
@@ -1348,7 +1348,7 @@ export function WelcomeScreen({
               aria-label="Logro del día seteado"
               className="mb-4 border-4 border-black bg-[#0A1222] p-3 shadow-[inset_0_0_0_3px_#4DD6E8]"
             >
-              <h4 style={FONT_DISPLAY} className="mb-1 text-xl text-[#4DD6E8]">
+              <h4 style={FONT_DISPLAY} className="mb-1 text-lg sm:text-xl text-[#4DD6E8]">
                 🏅 Logro del día seteado
               </h4>
               <p className="text-lg leading-snug text-white/85">
@@ -1688,7 +1688,7 @@ export function WelcomeScreen({
           titleId="tienda-title"
           footer="Solo cosméticos: sin ventajas en el juego · las monedas se ganan en el reto diario"
         >
-          <p className="mb-3 text-xl text-white/85">
+          <p className="mb-3 text-lg sm:text-xl text-white/85">
             🪙 Saldo: <strong className="text-[#FACC15]">{monedas} monedas</strong> · Pulsa 👁 Vista
             previa para ver el ítem puesto en el perro antes de equiparlo.
           </p>
@@ -1724,12 +1724,12 @@ export function WelcomeScreen({
                     >
                       <span
                         aria-hidden="true"
-                        className="flex h-12 w-12 shrink-0 items-center justify-center bg-black/40 text-3xl"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center bg-black/40 text-2xl sm:text-3xl"
                       >
                         {item.emoji}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2 text-xl text-white">
+                        <span className="flex items-center gap-2 text-lg sm:text-xl text-white">
                           {item.nombre}
                           {tipo === 'mira' && (
                             <span
