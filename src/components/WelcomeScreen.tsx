@@ -856,7 +856,7 @@ export function WelcomeScreen({
           className="pointer-events-none fixed inset-0 bg-[repeating-linear-gradient(to_bottom,transparent_0_3px,rgba(0,0,0,0.14)_3px_4px)]"
         />
 
-        <div className="hunter-entrada relative z-10 flex min-h-dvh w-full max-w-6xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4 [@media(max-height:760px)]:!gap-2 [@media(max-height:760px)]:!py-2">
+        <div className="hunter-entrada relative z-10 flex min-h-dvh w-full flex-col gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4 [@media(max-height:760px)]:!gap-2 [@media(max-height:760px)]:!py-2">
           {/* ===== Barra superior ===== */}
           <nav className="flex justify-end">
             <div className={`${SUPERFICIE} flex gap-1 p-2`}>
